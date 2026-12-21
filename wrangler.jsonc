@@ -3,38 +3,34 @@
   "name": "58zy-mvp",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-20",
+  "workers_dev": true,
   "observability": { "enabled": true },
 
-  // 静态资源托管（CSS/HTML 等通过 ASSETS 免费分发）
   "assets": {
     "directory": "./public",
     "binding": "ASSETS"
   },
 
-  // 绑定主域名与泛域名路由
+  // 主域名用 Custom Domain 自动托管；泛域名用 Route 匹配
   "routes": [
-    { "pattern": "58zy.vip/*", "zone_name": "58zy.vip" },
+    { "pattern": "58zy.vip", "custom_domain": true },
     { "pattern": "*.58zy.vip/*", "zone_name": "58zy.vip" }
   ],
 
-  // 接入 Cloudflare Workers AI（一句话造梦机驱动）
   "ai": {
     "binding": "AI"
   },
 
-  // 每天 UTC 04:00（北京时间中午 12:00）自动巡检并寄出到期的时光胶囊邮件
   "triggers": {
     "crons": ["0 4 * * *"]
   },
 
-  // 每个子域名对应一个独立 SQLite Durable Object 实例
   "durable_objects": {
     "bindings": [
       { "name": "ROOM_DO", "class_name": "GhostRoom" }
     ]
   },
 
-  // 开启免费版 SQLite 存储后端
   "migrations": [
     {
       "tag": "v1",
@@ -42,7 +38,6 @@
     }
   ],
 
-  // 全局索引与永久《回忆杂志》归档库
   "d1_databases": [
     {
       "binding": "DB",
