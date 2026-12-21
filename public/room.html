@@ -30,6 +30,7 @@
     let isArchivedView = false;
     let activeWs = null;
     let splitPeople = 0;
+    let revealedTriggered = false;
 
     function esc(s) {
       return String(s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
@@ -60,8 +61,8 @@
       return nick;
     }
 
-    function formatCountdown(expireAt) {
-      const diff = Math.max(0, expireAt - Date.now());
+    function formatCountdown(targetMs) {
+      const diff = Math.max(0, targetMs - Date.now());
       const h = String(Math.floor(diff / 3600000)).padStart(2, '0');
       const m = String(Math.floor((diff % 3600000) / 60000)).padStart(2, '0');
       const s = String(Math.floor((diff % 60000) / 1000)).padStart(2, '0');
@@ -112,9 +113,12 @@
         .join('');
 
       document.getElementById('app').innerHTML = `
-        <span class="badge">ARCHIVED ZINE · 记忆已封存</span>
-        <h1>《${esc(zine.title)}》</h1>
-        <p class="sub">该 58 小时微应用已于 ${new Date(zine.archivedAt).toLocaleString()} 完成使命并销毁临时数据。</p>
+        <div class="row" style="justify-content:space-between;">
+          <span class="badge">58ZY ZINE · 记忆特刊</span>
+          <span class="muted mono">${new Date(zine.archivedAt).toLocaleDateString()}</span>
+        </div>
+        <h1 class="serif">《${esc(zine.title)}》</h1>
+        <p class="sub">该 58 小时微应用已完成使命并物理销毁了过程隐私，以下为永久定格的纸感回忆刊物。</p>
 
         <div class="card row" style="justify-content:space-around;text-align:center;">
           <div><div style="font-size:22px;font-weight:700;">${zine.stats.momentCount}</div><div class="muted">高光瞬间</div></div>
@@ -122,17 +126,33 @@
           <div><div style="font-size:22px;font-weight:700;">¥${zine.stats.totalExpenseYuan}</div><div class="muted">AA总花销</div></div>
         </div>
 
-        ${paidList ? `<div class="card"><h3 style="margin-top:0;">🧾 账单垫付记录</h3>${paidList}</div>` : ''}
+        ${paidList ? `<div class="card"><div style="font-weight:700;margin-bottom:6px;">🧾 账单热敏收据</div><div class="receipt" style="margin-top:0;">${paidList}</div></div>` : ''}
 
-        ${(zine.photos || []).map(p => `<div class="polaroid"><img src="${p.content}"><div class="muted" style="margin-top:6px;">📸 ${esc(p.author)}</div></div>`).join('')}
+        ${(zine.photos || []).map(p => `<div class="polaroid"><img src="${p.content}"><div class="muted mono" style="margin-top:8px;">📸 ${esc(p.author)}</div></div>`).join('')}
 
-        <div class="card" style="margin-top:14px;">
-          <h3 style="margin-top:0;">✨ 旅途留声</h3>
-          ${(zine.notes || []).map(n => `<div class="moment"><div class="moment-meta"><span>${esc(n.author)}</span></div><div>${esc(n.content)}</div></div>`).join('') || '<p class="muted">暂无文字记录</p>'}
+        <div class="card" style="margin-top:16px;">
+          <h3 class="serif" style="margin-top:0;">✨ 旅途留声</h3>
+          ${(zine.notes || []).map(n => `<div class="moment"><div class="moment-meta"><span><b>${esc(n.author)}</b></span></div><div>${esc(n.content)}</div></div>`).join('') || '<p class="muted">暂无文字记录</p>'}
         </div>
 
-        <button class="btn btn-accent no-print" onclick="window.print()">🖨️ 存为 PDF / 打印纪念特刊</button>
-        <a class="btn no-print" href="https://58zy.vip">回到 58zy.vip 创建下一个限定空间 →</a>
+        <!-- 时光胶囊彩蛋 -->
+        <div class="card ai-box no-print">
+          <div style="font-weight:700;font-size:15px;">⏳ 写一张寄给未来的时光胶囊</div>
+          <p class="muted" style="margin:4px 0 10px;">趁记忆还热，给未来的自己或朋友们封存一句话，到期由 mail.58zy.vip 准时寄出。</p>
+          <textarea id="capMsg" rows="2" placeholder="一年后的今天，希望你们还像那天一样开心..."></textarea>
+          <div class="row" style="margin-top:8px;">
+            <input id="capEmail" type="email" placeholder="收件邮箱" style="flex:2;" />
+            <select id="capDays" style="flex:1;">
+              <option value="365">1 年后</option>
+              <option value="30">30 天后</option>
+              <option value="7">7 天后</option>
+            </select>
+          </div>
+          <button class="btn btn-accent" onclick="sendCapsule()">📮 封印并寄往未来</button>
+        </div>
+
+        <button class="btn no-print" onclick="window.print()">🖨️ 存为 PDF / 打印纪念特刊</button>
+        <a class="btn btn-ghost no-print" href="https://58zy.vip">回到 58zy.vip 创建下一个限定空间 →</a>
       `;
     }
 
@@ -144,14 +164,18 @@
       document.getElementById('app').innerHTML = `
         <div class="timer-box">
           <div>
-            <div style="font-size:11px;opacity:.75;">距离自毁与封存还剩</div>
+            <div style="font-size:11px;opacity:.75;display:flex;align-items:center;gap:6px;">
+              <span class="live-dot"></span> 距离自毁封存还剩
+            </div>
             <div class="timer-num" id="countdown">${formatCountdown(meta.expireAt)}</div>
           </div>
           <div style="text-align:right;">
             <div style="font-size:14px;font-weight:700;">${esc(meta.title)}</div>
-            <button class="btn btn-sm" style="background:rgba(255,255,255,0.16);margin-top:4px;font-size:11px;padding:4px 10px;" onclick="shareRoom()">🔗 邀请旅伴</button>
+            <button class="btn btn-sm" style="background:rgba(255,255,255,0.16);color:#fff;margin-top:4px;font-size:11px;padding:4px 10px;" onclick="shareRoom()">🔗 邀请旅伴</button>
           </div>
         </div>
+
+        <div id="darkroomBanner"></div>
 
         <div class="card" style="padding:10px 14px;margin-bottom:12px;">
           <div class="row">
@@ -171,7 +195,7 @@
             <textarea id="noteInput" rows="2" placeholder="发一句实时吐槽或现场动态..."></textarea>
             <div class="row" style="margin-top:10px;">
               <button class="btn btn-sm btn-accent" id="sendNoteBtn" onclick="postNote()">发送动态</button>
-              <label class="btn btn-sm" style="background:#555;margin:0;cursor:pointer;">
+              <label class="btn btn-sm" style="background:#555;color:#fff;margin:0;cursor:pointer;">
                 📸 拍立得传图 <input type="file" accept="image/*" hidden onchange="uploadPhoto(this)" />
               </label>
             </div>
@@ -223,7 +247,19 @@
       timerInterval = setInterval(async () => {
         const el = document.getElementById('countdown');
         if (!el || !state?.meta || isArchivedView) return;
+        const left = state.meta.expireAt - Date.now();
         el.textContent = formatCountdown(state.meta.expireAt);
+        el.classList.toggle('timer-urgent', left > 0 && left <= 60_000);
+
+        // 暗房开灯时刻一到，自动刷新洗出全部胶片！
+        if (state.meta.darkroom && state.meta.revealAt > 0 && Date.now() >= state.meta.revealAt && !revealedTriggered) {
+          revealedTriggered = true;
+          try {
+            state = await apiFetch('/api/state');
+            updateDynamicViews();
+            showToast('✨ 暗房开灯！全部胶片已同时显影');
+          } catch {}
+        }
 
         // 到点归零后每 2 秒向后端确认并触发归档切换
         if (Date.now() >= state.meta.expireAt && sealCheckTicks < 15) {
@@ -242,20 +278,46 @@
       if (!state || isArchivedView) return;
       const myNick = (localStorage.getItem('zy58_nick') || '旅伴').trim();
       const hasAdmin = Boolean(getAdminToken());
+      const isDarkroomLocked = Boolean(state.meta?.darkroom && state.meta.revealAt > Date.now());
+
+      // 暗房状态条
+      const drEl = document.getElementById('darkroomBanner');
+      if (isDarkroomLocked) {
+        drEl.innerHTML = `
+          <div class="card" style="background:#2A1212;color:#FECACA;border-color:#7F1D1D;padding:12px 14px;">
+            <div class="row" style="justify-content:space-between;">
+              <div style="font-size:13px;">🎞️ <b>暗房延迟显影中</b> · 距离统一揭晓还剩 <b class="mono">${formatCountdown(state.meta.revealAt)}</b></div>
+              ${hasAdmin ? `<button class="btn btn-sm" style="background:#DC2626;color:#fff;font-size:11px;padding:4px 10px;" onclick="revealNow()">🔦 开灯</button>` : ''}
+            </div>
+          </div>`;
+      } else {
+        drEl.innerHTML = '';
+      }
 
       const feedMoments = state.moments.filter(m => m.kind !== 'expense');
-      document.getElementById('feedList').innerHTML = feedMoments.map(m => `
-        <div class="moment">
-          <div class="moment-meta">
-            <span><b>${esc(m.author)}</b> · ${new Date(m.created_at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</span>
-            ${(m.author === myNick || hasAdmin) && m.author !== '系统守护灵'
-              ? `<button class="del-btn" onclick="deleteMoment(${m.id})">删除</button>` : ''}
+      let filmIndex = feedMoments.filter(m => m.kind === 'photo').length;
+      document.getElementById('feedList').innerHTML = feedMoments.map(m => {
+        let bodyHtml = '';
+        if (m.kind === 'photo') {
+          const no = String(filmIndex--).padStart(2, '0');
+          bodyHtml = m.locked
+            ? `<div class="darkroom-film"><div style="font-size:20px;">🎞️</div><div class="mono" style="font-weight:700;margin-top:4px;">FILM #${no} · 暗房显影等待中</div><div style="font-size:12px;opacity:.75;margin-top:2px;">到点后所有人的照片将同时洗出</div></div>`
+            : `<div class="polaroid"><img src="${m.content}" /></div>`;
+        } else {
+          bodyHtml = `<div>${esc(m.content)}</div>`;
+        }
+
+        return `
+          <div class="moment">
+            <div class="moment-meta">
+              <span><b>${esc(m.author)}</b> · ${new Date(m.created_at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</span>
+              ${(m.author === myNick || hasAdmin) && m.author !== '空间守护灵'
+                ? `<button class="del-btn" onclick="deleteMoment(${m.id})">删除</button>` : ''}
+            </div>
+            ${bodyHtml}
           </div>
-          ${m.kind === 'photo'
-            ? `<div class="polaroid"><img src="${m.content}" /></div>`
-            : `<div>${esc(m.content)}</div>`}
-        </div>
-      `).join('') || '<p class="muted">还没有动态，发第一条吧</p>';
+        `;
+      }).join('') || '<p class="muted">还没有动态，发第一条吧</p>';
 
       const expenses = state.moments.filter(m => m.kind === 'expense');
       const totalCents = expenses.reduce((s, m) => s + m.amount_cents, 0);
@@ -288,7 +350,7 @@
             </div>
           </div>
         </div>
-        ${payers.length ? `<div class="aa-box">${aaDetail}</div>` : ''}
+        ${payers.length ? `<div class="receipt">${aaDetail}</div>` : ''}
       `;
 
       document.getElementById('billList').innerHTML = expenses.map(e => `
@@ -380,9 +442,22 @@
           body: JSON.stringify({ author: getNick(), kind: 'photo', content: dataUrl })
         });
         updateDynamicViews();
-        showToast('拍立得已上墙！');
+        showToast(state.meta.darkroom && state.meta.revealAt > Date.now() ? '底片已存入暗房！' : '拍立得已上墙！');
       } catch (err) { alert(err.message); }
       finally { input.value = ''; }
+    }
+
+    async function revealNow() {
+      const token = getAdminToken();
+      if (!token) return;
+      try {
+        state = await apiFetch('/api/reveal-now', {
+          method: 'POST', headers: {'content-type':'application/json'},
+          body: JSON.stringify({ token })
+        });
+        updateDynamicViews();
+        showToast('💡 暗房已开灯，全员照片已显影！');
+      } catch (err) { alert(err.message); }
     }
 
     async function postExpense() {
@@ -464,6 +539,20 @@
           method: 'POST', headers: {'content-type':'application/json'},
           body: JSON.stringify({ token })
         });
+      } catch (err) { alert(err.message); }
+    }
+
+    async function sendCapsule() {
+      const message = document.getElementById('capMsg').value.trim();
+      const email = document.getElementById('capEmail').value.trim();
+      const days = Number(document.getElementById('capDays').value);
+      try {
+        await apiFetch('/api/capsules', {
+          method: 'POST', headers: {'content-type':'application/json'},
+          body: JSON.stringify({ author: getNick(), email, message, days })
+        });
+        document.getElementById('capMsg').value = '';
+        showToast(`⏳ 时光胶囊已封印！将在 ${days} 天后寄往 ${email}`);
       } catch (err) { alert(err.message); }
     }
 
