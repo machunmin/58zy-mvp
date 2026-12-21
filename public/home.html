@@ -78,7 +78,6 @@
         }
         if (!res.ok) throw new Error(data.error || '创建失败');
 
-        // 记住管理员密钥，方便同一设备进入后免密提前封存
         localStorage.setItem(`zy58_admin_${data.slug}`, data.adminToken);
         const sep = data.roomUrl.includes('?') ? '&' : '?';
         const enterUrl = `${data.roomUrl}${sep}admin=${encodeURIComponent(data.adminToken)}`;
@@ -88,6 +87,7 @@
           <div class="badge">READY</div>
           <h2 style="margin:10px 0 6px;">专属空间已开启！</h2>
           <p class="muted">管理员密钥：<b>${data.adminToken}</b>（已在当前设备自动保存）</p>
+          ${data.emailNotice ? `<p class="muted" style="margin-top:6px;">${data.emailNotice}</p>` : ''}
           <a class="btn" href="${enterUrl}">进入 ${data.slug}.58zy.vip →</a>
         `;
         result.scrollIntoView({ behavior: 'smooth' });
