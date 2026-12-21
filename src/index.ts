@@ -13,12 +13,10 @@ function resolveRoomSlug(request: Request, rootDomain: string): string | null {
     const sub = host.slice(0, -(rootDomain.length + 1));
     if (sub && sub !== "www") return sub;
   }
-  // 同时兼容 localhost 调试以及 58zy.vip/?room=xxx 备用访问入口
   const paramSlug = url.searchParams.get("room") || request.headers.get("x-room-slug");
   return paramSlug ? paramSlug.trim().toLowerCase() : null;
 }
 
-// 简单 IP 防刷：每小时最多创建 8 个空间
 async function checkCreateRateLimit(db: D1Database, ip: string): Promise<boolean> {
   const now = Date.now();
   const row = await db
@@ -75,8 +73,8 @@ export default {
           );
         }
 
-        // 过期自愈：若已超过到期时间 10 秒但状态还是 active，主动触发封存
-        if (roomRecord.status === "active" && Date.now() > roomRecord.expire_at + 10_000) {
+        // 到点立即触发自愈封存（无需额外等待）
+        if (roomRecord.status === "active" && Date.now() >= roomRecord.expire_at) {
           const stub = env.ROOM_DO.get(env.ROOM_DO.idFromName(slug));
           await stub.fetch("https://internal/internal/seal-expired", { method: "POST" });
           const refreshed = await env.DB.prepare(
