@@ -19,7 +19,20 @@ interface RoomMeta {
   roomUrl: string;
 }
 
+interface MomentRow {
+  id: number;
+  author: string;
+  kind: string;
+  content: string;
+  amount_cents: number;
+  created_at: number;
+}
+
+const VALID_IMAGE_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+
 export class GhostRoom extends DurableObject<Env> {
+  private isArchiving = false;
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.ctx.blockConcurrencyWhile(async () => {
@@ -31,7 +44,7 @@ export class GhostRoom extends DurableObject<Env> {
         CREATE TABLE IF NOT EXISTS moments (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           author TEXT NOT NULL,
-          kind TEXT NOT NULL, -- 'note' | 'photo' | 'expense'
+          kind TEXT NOT NULL,
           content TEXT NOT NULL,
           amount_cents INTEGER NOT NULL DEFAULT 0,
           created_at INTEGER NOT NULL
@@ -58,21 +71,43 @@ export class GhostRoom extends DurableObject<Env> {
     return row ? (JSON.parse(row.v) as RoomMeta) : null;
   }
 
+  private isAlreadyArchived(): boolean {
+    if (this.isArchiving) return true;
+    const row = this.ctx.storage.sql
+      .exec<{ v: string }>("SELECT v FROM kv_meta WHERE k = 'archived'")
+      .toArray()[0];
+    return row?.v === "1";
+  }
+
   private buildState() {
     const meta = this.getMeta();
     const moments = this.ctx.storage.sql
-      .exec("SELECT id, author, kind, content, amount_cents, created_at FROM moments ORDER BY id DESC LIMIT 60")
+      .exec<MomentRow>(
+        "SELECT id, author, kind, content, amount_cents, created_at FROM moments ORDER BY id DESC LIMIT 80"
+      )
       .toArray();
-    const vote = this.ctx.storage.sql
-      .exec("SELECT id, topic, opt_a, opt_b, count_a, count_b FROM votes ORDER BY id DESC LIMIT 1")
-      .toArray()[0] ?? null;
+    const vote =
+      this.ctx.storage.sql
+        .exec("SELECT id, topic, opt_a, opt_b, count_a, count_b FROM votes ORDER BY id DESC LIMIT 1")
+        .toArray()[0] ?? null;
     const subCountRow = this.ctx.storage.sql
       .exec<{ c: number }>("SELECT COUNT(*) as c FROM subscribers")
       .toArray()[0];
 
+    // 脱敏：绝不把 adminToken 暴露给普通访客
+    const publicMeta = meta
+      ? {
+          slug: meta.slug,
+          title: meta.title,
+          theme: meta.theme,
+          expireAt: meta.expireAt,
+          roomUrl: meta.roomUrl,
+        }
+      : null;
+
     return {
       status: "active",
-      meta,
+      meta: publicMeta,
       moments,
       vote,
       subscriberCount: subCountRow?.c ?? 0,
@@ -84,16 +119,14 @@ export class GhostRoom extends DurableObject<Env> {
     for (const ws of this.ctx.getWebSockets()) {
       try {
         ws.send(msg);
-      } catch {
-        // 忽略已断开的客户端
-      }
+      } catch {}
     }
   }
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
 
-    // 1. WebSocket 实时协作升级
+    // 1. WebSocket 实时协作
     if (url.pathname === "/ws" && request.headers.get("Upgrade") === "websocket") {
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
@@ -102,7 +135,7 @@ export class GhostRoom extends DurableObject<Env> {
       return new Response(null, { status: 101, webSocket: client });
     }
 
-    // 2. 初始化新房间（由主入口 Worker 调用）
+    // 2. 初始化房间
     if (url.pathname === "/internal/init" && request.method === "POST") {
       const body = (await request.json()) as RoomMeta & { creatorEmail?: string };
       this.ctx.storage.sql.exec(
@@ -110,11 +143,10 @@ export class GhostRoom extends DurableObject<Env> {
         JSON.stringify(body)
       );
 
-      // 预置一条欢迎动态与趣味投票
       this.ctx.storage.sql.exec(
         "INSERT INTO moments (author, kind, content, amount_cents, created_at) VALUES (?, 'note', ?, 0, ?)",
         "系统守护灵",
-        `欢迎来到「${body.title}」！倒计时结束后，这里的临时聊天与定位将被彻底销毁，仅保留数字纪念报。`,
+        `欢迎来到「${body.title}」！倒计时归零后，临时数据将被物理抹除，仅封存数字纪念杂志。`,
         Date.now()
       );
       this.ctx.storage.sql.exec(
@@ -131,17 +163,22 @@ export class GhostRoom extends DurableObject<Env> {
         );
       }
 
-      // 设定 58 小时（或自定义时间）后自动触发自毁闹钟
       await this.ctx.storage.setAlarm(body.expireAt);
       return Response.json({ ok: true });
     }
 
-    // 3. 获取当前状态
+    // 3. 过期自愈补救封存
+    if (url.pathname === "/internal/seal-expired" && request.method === "POST") {
+      await this.archiveAndSelfDestruct();
+      return Response.json({ ok: true });
+    }
+
+    // 4. 获取状态
     if (url.pathname === "/api/state") {
       return Response.json(this.buildState());
     }
 
-    // 4. 发布动态 / 胶片照 / AA记账
+    // 5. 发布动态 / 拍立得 / AA 记账
     if (url.pathname === "/api/moment" && request.method === "POST") {
       const body = (await request.json()) as {
         author?: string;
@@ -149,14 +186,27 @@ export class GhostRoom extends DurableObject<Env> {
         content?: string;
         amountCents?: number;
       };
-      const author = (body.author || "神秘旅伴").trim().slice(0, 16);
-      const kind = body.kind || "note";
+      const author = (body.author || "旅伴").trim().slice(0, 16) || "旅伴";
+      const kind = ["note", "photo", "expense"].includes(body.kind || "") ? body.kind! : "note";
       const content = (body.content || "").trim();
       const amountCents = Math.max(0, Math.min(10_000_000, Math.floor(body.amountCents || 0)));
 
       if (!content) return Response.json({ error: "内容不能为空" }, { status: 400 });
-      if (kind === "photo" && content.length > 180_000) {
-        return Response.json({ error: "照片压缩后过大，请换一张" }, { status: 400 });
+
+      if (kind === "photo") {
+        if (content.length > 180_000 || !VALID_IMAGE_RE.test(content)) {
+          return Response.json({ error: "仅支持小于 130KB 的标准图片格式" }, { status: 400 });
+        }
+        const photoCountRow = this.ctx.storage.sql
+          .exec<{ c: number }>("SELECT COUNT(*) as c FROM moments WHERE kind = 'photo'")
+          .toArray()[0];
+        if ((photoCountRow?.c ?? 0) >= 24) {
+          return Response.json({ error: "本场胶片卷（24张）已拍满啦！" }, { status: 400 });
+        }
+      }
+
+      if (kind === "expense" && amountCents <= 0) {
+        return Response.json({ error: "请输入大于 0 的金额" }, { status: 400 });
       }
 
       this.ctx.storage.sql.exec(
@@ -173,7 +223,31 @@ export class GhostRoom extends DurableObject<Env> {
       return Response.json(state);
     }
 
-    // 5. 实时投票
+    // 6. 删除动态或误记账单（仅作者本人或管理员）
+    if (url.pathname === "/api/moment/delete" && request.method === "POST") {
+      const body = (await request.json()) as { id?: number; author?: string; token?: string };
+      const id = Number(body.id);
+      if (!id) return Response.json({ error: "缺少记录 ID" }, { status: 400 });
+
+      const target = this.ctx.storage.sql
+        .exec<{ author: string }>("SELECT author FROM moments WHERE id = ?", id)
+        .toArray()[0];
+      if (!target) return Response.json({ error: "记录不存在" }, { status: 404 });
+
+      const meta = this.getMeta();
+      const isAdmin = meta && body.token && body.token === meta.adminToken;
+      const isAuthor = body.author && body.author.trim() === target.author;
+      if (!isAdmin && !isAuthor) {
+        return Response.json({ error: "仅发布者本人或管理员可删除" }, { status: 403 });
+      }
+
+      this.ctx.storage.sql.exec("DELETE FROM moments WHERE id = ?", id);
+      const state = this.buildState();
+      this.broadcast({ type: "sync", data: state });
+      return Response.json(state);
+    }
+
+    // 7. 投票（支持发起新投票）
     if (url.pathname === "/api/vote" && request.method === "POST") {
       const body = (await request.json()) as { choice: "a" | "b" };
       const col = body.choice === "b" ? "count_b" : "count_a";
@@ -185,7 +259,26 @@ export class GhostRoom extends DurableObject<Env> {
       return Response.json(state);
     }
 
-    // 6. 留下邮箱接收自毁《纪念杂志》
+    if (url.pathname === "/api/vote/new" && request.method === "POST") {
+      const body = (await request.json()) as { topic?: string; optA?: string; optB?: string };
+      const topic = (body.topic || "").trim().slice(0, 40);
+      const optA = (body.optA || "").trim().slice(0, 20);
+      const optB = (body.optB || "").trim().slice(0, 20);
+      if (!topic || !optA || !optB) {
+        return Response.json({ error: "请填完整投票题目和两个选项" }, { status: 400 });
+      }
+      this.ctx.storage.sql.exec(
+        "INSERT INTO votes (topic, opt_a, opt_b, count_a, count_b) VALUES (?, ?, ?, 0, 0)",
+        topic,
+        optA,
+        optB
+      );
+      const state = this.buildState();
+      this.broadcast({ type: "sync", data: state });
+      return Response.json(state);
+    }
+
+    // 8. 预约接收纪念杂志
     if (url.pathname === "/api/subscribe" && request.method === "POST") {
       const body = (await request.json()) as { email?: string };
       const email = (body.email || "").trim().toLowerCase();
@@ -198,12 +291,12 @@ export class GhostRoom extends DurableObject<Env> {
       return Response.json({ ok: true, subscriberCount: state.subscriberCount });
     }
 
-    // 7. 管理员手动提前触发封存与自毁（用于现场演示）
+    // 9. 管理员提前触发封存
     if (url.pathname === "/api/seal-now" && request.method === "POST") {
       const body = (await request.json()) as { token?: string };
       const meta = this.getMeta();
       if (!meta || body.token !== meta.adminToken) {
-        return Response.json({ error: "需要管理员密钥才能提前封存" }, { status: 403 });
+        return Response.json({ error: "管理员密钥不正确" }, { status: 403 });
       }
       await this.archiveAndSelfDestruct();
       return Response.json({ ok: true, archived: true });
@@ -212,32 +305,28 @@ export class GhostRoom extends DurableObject<Env> {
     return new Response("Not Found", { status: 404 });
   }
 
-  // WebSocket 休眠消息处理（免唤醒计费）
-  async webSocketMessage(_ws: WebSocket, _message: string | ArrayBuffer) {
-    // 客户端主要通过 REST 写入、WebSocket 接收广播；此处可按需扩展心跳
-  }
+  async webSocketMessage(_ws: WebSocket, _message: string | ArrayBuffer) {}
 
   async webSocketClose(ws: WebSocket, code: number, reason: string) {
     ws.close(code, reason);
   }
 
-  // 🔥 核心：58 小时倒计时结束，自动唤醒归档并彻底抹除自身
   async alarm() {
     await this.archiveAndSelfDestruct();
   }
 
   private async archiveAndSelfDestruct() {
+    if (this.isAlreadyArchived()) return;
     const meta = this.getMeta();
     if (!meta) return;
 
+    this.isArchiving = true;
+    this.ctx.storage.sql.exec("INSERT OR REPLACE INTO kv_meta (k, v) VALUES ('archived', '1')");
+
     const allMoments = this.ctx.storage.sql
-      .exec<{
-        author: string;
-        kind: string;
-        content: string;
-        amount_cents: number;
-        created_at: number;
-      }>("SELECT author, kind, content, amount_cents, created_at FROM moments ORDER BY id ASC")
+      .exec<MomentRow>(
+        "SELECT id, author, kind, content, amount_cents, created_at FROM moments ORDER BY id ASC"
+      )
       .toArray();
 
     const subscribers = this.ctx.storage.sql
@@ -245,14 +334,17 @@ export class GhostRoom extends DurableObject<Env> {
       .toArray()
       .map((r) => r.email);
 
-    // 汇总 AA 账单与亮点回忆（控制照片数量在 6 张内，保持 D1 归档轻盈）
-    const totalExpenseCents = allMoments
-      .filter((m) => m.kind === "expense")
-      .reduce((sum, m) => sum + m.amount_cents, 0);
-
-    const photos = allMoments.filter((m) => m.kind === "photo").slice(0, 6);
-    const notes = allMoments.filter((m) => m.kind === "note").slice(0, 20);
     const expenses = allMoments.filter((m) => m.kind === "expense");
+    const totalExpenseCents = expenses.reduce((sum, m) => sum + m.amount_cents, 0);
+
+    // 统计每人垫付明细
+    const paidByPerson: Record<string, number> = {};
+    for (const e of expenses) {
+      paidByPerson[e.author] = (paidByPerson[e.author] || 0) + e.amount_cents;
+    }
+
+    const photos = allMoments.filter((m) => m.kind === "photo").slice(0, 8);
+    const notes = allMoments.filter((m) => m.kind === "note").slice(0, 30);
 
     const zine = {
       title: meta.title,
@@ -264,19 +356,16 @@ export class GhostRoom extends DurableObject<Env> {
         photoCount: allMoments.filter((m) => m.kind === "photo").length,
         totalExpenseYuan: (totalExpenseCents / 100).toFixed(2),
       },
+      paidByPerson,
       photos,
       notes,
       expenses,
     };
 
-    // 1. 永久封存数字纪念报到 D1
-    await this.env.DB.prepare(
-      "UPDATE rooms SET status = 'archived', zine_json = ? WHERE slug = ?"
-    )
+    await this.env.DB.prepare("UPDATE rooms SET status = 'archived', zine_json = ? WHERE slug = ?")
       .bind(JSON.stringify(zine), meta.slug)
       .run();
 
-    // 2. 通知所有在线 WebSocket 客户端：应用已谢幕
     this.broadcast({ type: "archived", zine });
     for (const ws of this.ctx.getWebSockets()) {
       try {
@@ -284,27 +373,37 @@ export class GhostRoom extends DurableObject<Env> {
       } catch {}
     }
 
-    // 3. 通过 mail.58zy.vip 批量发送《数字纪念报》
     if (subscribers.length > 0) {
       const notesHtml = notes
-        .slice(0, 6)
-        .map((n) => `<li style="margin:6px 0;"><b>${escapeHtml(n.author)}</b>：${escapeHtml(n.content)}</li>`)
+        .slice(0, 8)
+        .map(
+          (n) =>
+            `<li style="margin:6px 0;"><b>${escapeHtml(n.author)}</b>：${escapeHtml(n.content)}</li>`
+        )
+        .join("");
+
+      const expenseRowsHtml = Object.entries(paidByPerson)
+        .map(
+          ([name, cents]) =>
+            `<p style="margin:4px 0;font-size:13px;">• ${escapeHtml(name)} 垫付：<b>¥${(cents / 100).toFixed(2)}</b></p>`
+        )
         .join("");
 
       const html = `
-        <div style="font-family: -apple-system, BlinkMacSystemFont, sans-serif; max-width: 560px; margin: 0 auto; background: #F7F4EF; padding: 28px; border-radius: 16px; color: #1A1917;">
-          <div style="font-size: 12px; letter-spacing: 2px; color: #D95D39; font-weight: 700;">58ZY.VIP · MEMORY ARCHIVE</div>
-          <h1 style="margin: 8px 0 12px; font-size: 24px;">《${escapeHtml(meta.title)}》已优雅谢幕</h1>
-          <p style="line-height: 1.6; color: #555;">这段限时的线上小世界已完成它的 58 小时使命，临时聊天与过程数据已彻底抹除，以下为你封存的高光回忆：</p>
-          <div style="background: #fff; padding: 16px; border-radius: 12px; margin: 18px 0; border: 1px solid #E5DFD5;">
-            <p style="margin: 0 0 8px;">📸 共定格瞬间：<b>${zine.stats.momentCount}</b> 条</p>
-            <p style="margin: 0;">🧾 AA 总消费：<b>¥${zine.stats.totalExpenseYuan}</b></p>
+        <div style="font-family:-apple-system,BlinkMacSystemFont,sans-serif;max-width:560px;margin:0 auto;background:#F7F4EF;padding:28px;border-radius:16px;color:#1A1917;">
+          <div style="font-size:12px;letter-spacing:2px;color:#D95D39;font-weight:700;">58ZY.VIP · MEMORY ARCHIVE</div>
+          <h1 style="margin:8px 0 12px;font-size:24px;">《${escapeHtml(meta.title)}》已优雅谢幕</h1>
+          <p style="line-height:1.6;color:#555;">这段限时的线上小世界已完成使命，临时交互数据已彻底销毁，以下为你封存的高光回忆：</p>
+          <div style="background:#fff;padding:16px;border-radius:12px;margin:18px 0;border:1px solid #E5DFD5;">
+            <p style="margin:0 0 8px;">📸 拍立得照片：<b>${zine.stats.photoCount}</b> 张（点击下方链接查看原图画册）</p>
+            <p style="margin:0 0 8px;">🧾 AA 总消费：<b>¥${zine.stats.totalExpenseYuan}</b></p>
+            ${expenseRowsHtml}
           </div>
-          ${notesHtml ? `<h3 style="margin: 16px 0 8px;">✨ 现场金句摘录</h3><ul style="padding-left: 18px; line-height: 1.6;">${notesHtml}</ul>` : ""}
-          <div style="margin-top: 24px;">
-            <a href="${meta.roomUrl}" style="display: inline-block; background: #1A1917; color: #F7F4EF; text-decoration: none; padding: 12px 22px; border-radius: 999px; font-weight: 600;">打开永久纪念杂志 →</a>
+          ${notesHtml ? `<h3 style="margin:16px 0 8px;">✨ 现场金句摘录</h3><ul style="padding-left:18px;line-height:1.6;">${notesHtml}</ul>` : ""}
+          <div style="margin-top:24px;">
+            <a href="${meta.roomUrl}" style="display:inline-block;background:#1A1917;color:#F7F4EF;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:600;">打开永久纪念杂志（含全套照片）→</a>
           </div>
-          <p style="margin-top: 24px; font-size: 12px; color: #999;">由 mail.58zy.vip 自动投递 · 用完即走，记忆长存</p>
+          <p style="margin-top:24px;font-size:12px;color:#999;">由 mail.58zy.vip 自动投递 · 用完即走，记忆长存</p>
         </div>
       `;
 
@@ -318,7 +417,6 @@ export class GhostRoom extends DurableObject<Env> {
       );
     }
 
-    // 4. 彻底清空该 Durable Object 的 SQLite 与闹钟（compatibility_date >= 2026-02-24 下 deleteAll 会同步清掉 alarm）
     await this.ctx.storage.deleteAll();
   }
 }
