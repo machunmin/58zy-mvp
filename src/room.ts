@@ -71,14 +71,6 @@ export class GhostRoom extends DurableObject<Env> {
     return row ? (JSON.parse(row.v) as RoomMeta) : null;
   }
 
-  private isAlreadyArchived(): boolean {
-    if (this.isArchiving) return true;
-    const row = this.ctx.storage.sql
-      .exec<{ v: string }>("SELECT v FROM kv_meta WHERE k = 'archived'")
-      .toArray()[0];
-    return row?.v === "1";
-  }
-
   private buildState() {
     const meta = this.getMeta();
     const moments = this.ctx.storage.sql
@@ -94,7 +86,6 @@ export class GhostRoom extends DurableObject<Env> {
       .exec<{ c: number }>("SELECT COUNT(*) as c FROM subscribers")
       .toArray()[0];
 
-    // 脱敏：绝不把 adminToken 暴露给普通访客
     const publicMeta = meta
       ? {
           slug: meta.slug,
@@ -223,7 +214,7 @@ export class GhostRoom extends DurableObject<Env> {
       return Response.json(state);
     }
 
-    // 6. 删除动态或误记账单（仅作者本人或管理员）
+    // 6. 删除动态或误记账单
     if (url.pathname === "/api/moment/delete" && request.method === "POST") {
       const body = (await request.json()) as { id?: number; author?: string; token?: string };
       const id = Number(body.id);
@@ -316,108 +307,124 @@ export class GhostRoom extends DurableObject<Env> {
   }
 
   private async archiveAndSelfDestruct() {
-    if (this.isAlreadyArchived()) return;
+    if (this.isArchiving) return;
     const meta = this.getMeta();
     if (!meta) return;
 
     this.isArchiving = true;
-    this.ctx.storage.sql.exec("INSERT OR REPLACE INTO kv_meta (k, v) VALUES ('archived', '1')");
-
-    const allMoments = this.ctx.storage.sql
-      .exec<MomentRow>(
-        "SELECT id, author, kind, content, amount_cents, created_at FROM moments ORDER BY id ASC"
-      )
-      .toArray();
-
-    const subscribers = this.ctx.storage.sql
-      .exec<{ email: string }>("SELECT email FROM subscribers")
-      .toArray()
-      .map((r) => r.email);
-
-    const expenses = allMoments.filter((m) => m.kind === "expense");
-    const totalExpenseCents = expenses.reduce((sum, m) => sum + m.amount_cents, 0);
-
-    // 统计每人垫付明细
-    const paidByPerson: Record<string, number> = {};
-    for (const e of expenses) {
-      paidByPerson[e.author] = (paidByPerson[e.author] || 0) + e.amount_cents;
-    }
-
-    const photos = allMoments.filter((m) => m.kind === "photo").slice(0, 8);
-    const notes = allMoments.filter((m) => m.kind === "note").slice(0, 30);
-
-    const zine = {
-      title: meta.title,
-      slug: meta.slug,
-      theme: meta.theme,
-      archivedAt: Date.now(),
-      stats: {
-        momentCount: allMoments.length,
-        photoCount: allMoments.filter((m) => m.kind === "photo").length,
-        totalExpenseYuan: (totalExpenseCents / 100).toFixed(2),
-      },
-      paidByPerson,
-      photos,
-      notes,
-      expenses,
-    };
-
-    await this.env.DB.prepare("UPDATE rooms SET status = 'archived', zine_json = ? WHERE slug = ?")
-      .bind(JSON.stringify(zine), meta.slug)
-      .run();
-
-    this.broadcast({ type: "archived", zine });
-    for (const ws of this.ctx.getWebSockets()) {
-      try {
-        ws.close(1000, "58h expired");
-      } catch {}
-    }
-
-    if (subscribers.length > 0) {
-      const notesHtml = notes
-        .slice(0, 8)
-        .map(
-          (n) =>
-            `<li style="margin:6px 0;"><b>${escapeHtml(n.author)}</b>：${escapeHtml(n.content)}</li>`
+    try {
+      const allMoments = this.ctx.storage.sql
+        .exec<MomentRow>(
+          "SELECT id, author, kind, content, amount_cents, created_at FROM moments ORDER BY id ASC"
         )
-        .join("");
+        .toArray();
 
-      const expenseRowsHtml = Object.entries(paidByPerson)
-        .map(
-          ([name, cents]) =>
-            `<p style="margin:4px 0;font-size:13px;">• ${escapeHtml(name)} 垫付：<b>¥${(cents / 100).toFixed(2)}</b></p>`
-        )
-        .join("");
+      const subscribers = this.ctx.storage.sql
+        .exec<{ email: string }>("SELECT email FROM subscribers")
+        .toArray()
+        .map((r) => r.email);
 
-      const html = `
-        <div style="font-family:-apple-system,BlinkMacSystemFont,sans-serif;max-width:560px;margin:0 auto;background:#F7F4EF;padding:28px;border-radius:16px;color:#1A1917;">
-          <div style="font-size:12px;letter-spacing:2px;color:#D95D39;font-weight:700;">58ZY.VIP · MEMORY ARCHIVE</div>
-          <h1 style="margin:8px 0 12px;font-size:24px;">《${escapeHtml(meta.title)}》已优雅谢幕</h1>
-          <p style="line-height:1.6;color:#555;">这段限时的线上小世界已完成使命，临时交互数据已彻底销毁，以下为你封存的高光回忆：</p>
-          <div style="background:#fff;padding:16px;border-radius:12px;margin:18px 0;border:1px solid #E5DFD5;">
-            <p style="margin:0 0 8px;">📸 拍立得照片：<b>${zine.stats.photoCount}</b> 张（点击下方链接查看原图画册）</p>
-            <p style="margin:0 0 8px;">🧾 AA 总消费：<b>¥${zine.stats.totalExpenseYuan}</b></p>
-            ${expenseRowsHtml}
-          </div>
-          ${notesHtml ? `<h3 style="margin:16px 0 8px;">✨ 现场金句摘录</h3><ul style="padding-left:18px;line-height:1.6;">${notesHtml}</ul>` : ""}
-          <div style="margin-top:24px;">
-            <a href="${meta.roomUrl}" style="display:inline-block;background:#1A1917;color:#F7F4EF;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:600;">打开永久纪念杂志（含全套照片）→</a>
-          </div>
-          <p style="margin-top:24px;font-size:12px;color:#999;">由 mail.58zy.vip 自动投递 · 用完即走，记忆长存</p>
-        </div>
-      `;
+      const expenses = allMoments.filter((m) => m.kind === "expense");
+      const totalExpenseCents = expenses.reduce((sum, m) => sum + m.amount_cents, 0);
 
-      await sendResendBatch(
-        this.env,
-        subscribers.map((to) => ({
-          to,
-          subject: `📮 你的「${meta.title}」58小时数字纪念报已送达`,
-          html,
-        }))
-      );
+      const paidByPerson: Record<string, number> = {};
+      for (const e of expenses) {
+        paidByPerson[e.author] = (paidByPerson[e.author] || 0) + e.amount_cents;
+      }
+
+      const notes = allMoments.filter((m) => m.kind === "note").slice(0, 30);
+      let photos = allMoments.filter((m) => m.kind === "photo").slice(0, 8);
+
+      const buildZine = (photoList: MomentRow[]) => ({
+        title: meta.title,
+        slug: meta.slug,
+        theme: meta.theme,
+        archivedAt: Date.now(),
+        stats: {
+          momentCount: allMoments.length,
+          photoCount: allMoments.filter((m) => m.kind === "photo").length,
+          totalExpenseYuan: (totalExpenseCents / 100).toFixed(2),
+        },
+        paidByPerson,
+        photos: photoList,
+        notes,
+        expenses,
+      });
+
+      // 确保 JSON 稳稳低于 D1 的 2MB 单行上限
+      let zine = buildZine(photos);
+      while (JSON.stringify(zine).length > 1_500_000 && photos.length > 0) {
+        photos = photos.slice(0, -1);
+        zine = buildZine(photos);
+      }
+
+      // 1. 写入 D1 永久封存
+      await this.env.DB.prepare("UPDATE rooms SET status = 'archived', zine_json = ? WHERE slug = ?")
+        .bind(JSON.stringify(zine), meta.slug)
+        .run();
+
+      // 2. 通知在线客户端立即切换为《纪念杂志》
+      this.broadcast({ type: "archived", zine });
+      for (const ws of this.ctx.getWebSockets()) {
+        try {
+          ws.close(1000, "58h expired");
+        } catch {}
+      }
+
+      // 3. 邮件投递独立容错，不阻塞后续物理销毁
+      if (subscribers.length > 0) {
+        try {
+          const notesHtml = notes
+            .slice(0, 8)
+            .map(
+              (n) =>
+                `<li style="margin:6px 0;"><b>${escapeHtml(n.author)}</b>：${escapeHtml(n.content)}</li>`
+            )
+            .join("");
+
+          const expenseRowsHtml = Object.entries(paidByPerson)
+            .map(
+              ([name, cents]) =>
+                `<p style="margin:4px 0;font-size:13px;">• ${escapeHtml(name)} 垫付：<b>¥${(cents / 100).toFixed(2)}</b></p>`
+            )
+            .join("");
+
+          const html = `
+            <div style="font-family:-apple-system,BlinkMacSystemFont,sans-serif;max-width:560px;margin:0 auto;background:#F7F4EF;padding:28px;border-radius:16px;color:#1A1917;">
+              <div style="font-size:12px;letter-spacing:2px;color:#D95D39;font-weight:700;">58ZY.VIP · MEMORY ARCHIVE</div>
+              <h1 style="margin:8px 0 12px;font-size:24px;">《${escapeHtml(meta.title)}》已优雅谢幕</h1>
+              <p style="line-height:1.6;color:#555;">这段限时的线上小世界已完成使命，临时交互数据已彻底销毁，以下为你封存的高光回忆：</p>
+              <div style="background:#fff;padding:16px;border-radius:12px;margin:18px 0;border:1px solid #E5DFD5;">
+                <p style="margin:0 0 8px;">📸 拍立得照片：<b>${zine.stats.photoCount}</b> 张（点击下方链接查看原图画册）</p>
+                <p style="margin:0 0 8px;">🧾 AA 总消费：<b>¥${zine.stats.totalExpenseYuan}</b></p>
+                ${expenseRowsHtml}
+              </div>
+              ${notesHtml ? `<h3 style="margin:16px 0 8px;">✨ 现场金句摘录</h3><ul style="padding-left:18px;line-height:1.6;">${notesHtml}</ul>` : ""}
+              <div style="margin-top:24px;">
+                <a href="${meta.roomUrl}" style="display:inline-block;background:#1A1917;color:#F7F4EF;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:600;">打开永久纪念杂志（含全套照片）→</a>
+              </div>
+              <p style="margin-top:24px;font-size:12px;color:#999;">由 mail.58zy.vip 自动投递 · 用完即走，记忆长存</p>
+            </div>
+          `;
+
+          await sendResendBatch(
+            this.env,
+            subscribers.map((to) => ({
+              to,
+              subject: `📮 你的「${meta.title}」58小时数字纪念报已送达`,
+              html,
+            }))
+          );
+        } catch (emailErr) {
+          console.error("[Email Send Failed during Archive]", emailErr);
+        }
+      }
+
+      // 4. 彻底清空该 Durable Object 的 SQLite 与闹钟
+      await this.ctx.storage.deleteAll();
+    } finally {
+      this.isArchiving = false;
     }
-
-    await this.ctx.storage.deleteAll();
   }
 }
 
