@@ -77,23 +77,29 @@
       return `${h}:${m}:${s}`;
     }
 
+    // 优先使用体积减半的 WebP 压缩（不支持 WebP 编码的老设备自动回退 JPEG）
     function compressPhoto(file) {
       return new Promise((resolve, reject) => {
         const objUrl = URL.createObjectURL(file);
         const img = new Image();
         img.onload = () => {
-          const maxW = 540;
+          const maxW = 460;
           const scale = Math.min(1, maxW / img.width);
           const canvas = document.createElement('canvas');
-          canvas.width = img.width * scale;
-          canvas.height = img.height * scale;
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
           const ctx = canvas.getContext('2d');
-          // 铺白底，防止透明 PNG 转 JPEG 变黑底
           ctx.fillStyle = '#FFFFFF';
           ctx.fillRect(0, 0, canvas.width, canvas.height);
           ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
           URL.revokeObjectURL(objUrl);
-          resolve(canvas.toDataURL('image/jpeg', 0.65));
+
+          const webpUrl = canvas.toDataURL('image/webp', 0.58);
+          if (webpUrl.startsWith('data:image/webp')) {
+            resolve(webpUrl);
+          } else {
+            resolve(canvas.toDataURL('image/jpeg', 0.60));
+          }
         };
         img.onerror = () => {
           URL.revokeObjectURL(objUrl);
@@ -112,7 +118,6 @@
       return data;
     }
 
-    // ================= Canvas 中文自动换行与海报生成（微信/手机通用） =================
     function wrapTextLines(ctx, text, maxWidth) {
       const lines = [];
       let line = '';
@@ -158,7 +163,6 @@
           midnight: { bg: '#111113', card: '#1B1B1F', ink: '#F4EFE6', muted: '#9A958E', accent: '#F59E0B' },
         }[z.theme || 'film'];
 
-        // 预加载最多 4 张照片计算精准高度
         const photos = (z.photos || []).slice(0, 4);
         const loadedPhotos = [];
         for (const p of photos) {
@@ -176,8 +180,7 @@
 
         const paidEntries = Object.entries(z.paidByPerson || {});
 
-        // 计算总高度
-        let totalH = 380; // 头部 + 统计卡
+        let totalH = 380;
         if (paidEntries.length) totalH += 80 + paidEntries.length * 36;
         for (const lp of loadedPhotos) {
           const ph = Math.round((contentW - 60) * (lp.img.height / lp.img.width));
@@ -187,14 +190,13 @@
           totalH += 80;
           for (const ne of noteEntries) totalH += ne.lines.length * 38 + 22;
         }
-        totalH += 130; // 底部印章
+        totalH += 130;
 
         const canvas = document.createElement('canvas');
         canvas.width = W;
         canvas.height = totalH;
         const ctx = canvas.getContext('2d');
 
-        // 1. 纸感背景与网格
         ctx.fillStyle = palette.bg;
         ctx.fillRect(0, 0, W, totalH);
         ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.04)';
@@ -203,7 +205,6 @@
         for (let y = 0; y < totalH; y += 36) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
 
         let y = 56;
-        // 2. 刊头
         ctx.fillStyle = palette.accent;
         ctx.font = 'bold 20px ui-monospace, monospace';
         ctx.fillText('58ZY.VIP · MEMORY ZINE EDITION', PAD, y);
@@ -219,7 +220,6 @@
         ctx.fillText(`封存于 ${new Date(z.archivedAt).toLocaleString()} · 临时交互数据已物理销毁`, PAD, y);
         y += 38;
 
-        // 3. 统计卡片
         ctx.fillStyle = palette.card;
         ctx.fillRect(PAD, y, contentW, 118);
         ctx.strokeStyle = palette.accent;
@@ -244,7 +244,6 @@
         ctx.textAlign = 'left';
         y += 148;
 
-        // 4. 账单摘要
         if (paidEntries.length) {
           const boxH = 56 + paidEntries.length * 36;
           ctx.fillStyle = palette.card;
@@ -260,7 +259,6 @@
           y += boxH + 28;
         }
 
-        // 5. 拍立得画册
         for (const lp of loadedPhotos) {
           const imgW = contentW - 60;
           const imgH = Math.round(imgW * (lp.img.height / lp.img.width));
@@ -276,7 +274,6 @@
           y += imgH + 86;
         }
 
-        // 6. 旅途留声
         if (noteEntries.length) {
           ctx.fillStyle = palette.ink;
           ctx.font = 'bold 28px Georgia, sans-serif';
@@ -293,7 +290,6 @@
           }
         }
 
-        // 7. 底部印章
         y += 28;
         ctx.fillStyle = palette.accent;
         ctx.fillRect(PAD, y, contentW, 2);
@@ -319,7 +315,6 @@
       }
     }
 
-    // 导出可离线打开的单文件 HTML 纪念刊
     function downloadOfflineHtml() {
       if (!archivedZine) return;
       const z = archivedZine;
@@ -378,7 +373,7 @@
           <span class="muted mono">${new Date(zine.archivedAt).toLocaleDateString()}</span>
         </div>
         <h1 class="serif">《${esc(zine.title)}》</h1>
-        <p class="sub">该 58 小时微应用已完成使命并物理销毁了过程隐私，以下为永久定格的纸感回忆刊物。</p>
+        <p class="sub">该 58 小时微应用已完成使命并销毁临时数据；本特刊将在云端保留 <b>30 天</b>后彻底风化清除，请及时生成长图或下载离线版保存。</p>
 
         <div class="card row" style="justify-content:space-around;text-align:center;">
           <div><div style="font-size:22px;font-weight:700;">${zine.stats.momentCount}</div><div class="muted">高光瞬间</div></div>
@@ -395,7 +390,6 @@
           ${(zine.notes || []).map(n => `<div class="moment"><div class="moment-meta"><span><b>${esc(n.author)}</b></span></div><div>${esc(n.content)}</div></div>`).join('') || '<p class="muted">暂无文字记录</p>'}
         </div>
 
-        <!-- 保存特刊三件套 -->
         <div class="card no-print">
           <div style="font-weight:700;font-size:15px;">📦 保存这份 58 小时回忆</div>
           <button class="btn btn-accent" id="posterBtn" onclick="generatePoster()">🎨 生成纪念海报长图（手机长按保存）</button>
@@ -406,7 +400,6 @@
           </div>
         </div>
 
-        <!-- 时光胶囊彩蛋 -->
         <div class="card ai-box no-print">
           <div style="font-weight:700;font-size:15px;">⏳ 写一张寄给未来的时光胶囊</div>
           <p class="muted" style="margin:4px 0 10px;">趁记忆还热，给未来的自己或朋友们封存一句话，到期由 mail.58zy.vip 准时寄出。</p>
