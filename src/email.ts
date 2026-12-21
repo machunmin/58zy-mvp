@@ -1,103 +1,126 @@
-<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>58ZY.VIP · 58小时幽灵微应用</title>
-  <link rel="stylesheet" href="/style.css" />
-</head>
-<body>
-  <div class="wrap">
-    <span class="badge">58ZY.VIP · DISPOSABLE SPACE</span>
-    <h1>创建一个 58 小时的<br/>限定 VIP 小世界</h1>
-    <p class="sub">用完即走，不留僵尸群。为一次露营、聚会或派对即时生成独立子域名，58 小时后自动销毁并寄出《数字纪念杂志》。</p>
+export interface EmailEnv {
+  DB: D1Database;
+  RESEND_API_KEY?: string;
+  MAIL_FROM: string;
+}
 
-    <form id="createForm" class="card">
-      <label>这次相聚的主题</label>
-      <input name="title" placeholder="例如：莫干山周末精酿露营" required />
+export interface EmailResult {
+  ok: boolean;
+  error?: string;
+}
 
-      <label>专属子域名（将生成 xxx.58zy.vip）</label>
-      <div class="row">
-        <input name="slug" placeholder="mogan58" pattern="[a-z0-9-]{2,24}" required />
-        <span class="muted" style="white-space:nowrap;">.58zy.vip</span>
-      </div>
+function getUtcDay(): string {
+  return new Date().toISOString().slice(0, 10);
+}
 
-      <label>氛围皮肤</label>
-      <select name="theme">
-        <option value="film">🎞️ 复古胶片纸感</option>
-        <option value="forest">🌲 山野露营手账</option>
-        <option value="y2k">👾 千禧电子派对</option>
-      </select>
+async function consumeQuota(db: D1Database, count: number): Promise<boolean> {
+  const day = getUtcDay();
+  const row = await db
+    .prepare("SELECT sent_count FROM email_quota WHERE day = ?")
+    .bind(day)
+    .first<{ sent_count: number }>();
 
-      <label>存在时长</label>
-      <select name="hours">
-        <option value="58">⏳ 58 小时（经典周末限定）</option>
-        <option value="48">🥂 48 小时（两天一夜）</option>
-        <option value="0.05">⚡ 3 分钟（快速体验自动销毁）</option>
-      </select>
+  const current = row?.sent_count ?? 0;
+  if (current + count > 95) return false;
 
-      <label>你的邮箱（接收管理钥匙 & 最终回忆报，选填）</label>
-      <input name="creatorEmail" type="email" placeholder="you@example.com" />
+  await db
+    .prepare(
+      `INSERT INTO email_quota (day, sent_count) VALUES (?, ?)
+       ON CONFLICT(day) DO UPDATE SET sent_count = sent_count + ?`
+    )
+    .bind(day, count, count)
+    .run();
 
-      <button class="btn btn-accent" type="submit" id="submitBtn">✨ 1秒生成专属空间</button>
-    </form>
+  return true;
+}
 
-    <div id="result" class="card" style="display:none;"></div>
-  </div>
+export async function sendResendEmail(
+  env: EmailEnv,
+  payload: { to: string; subject: string; html: string }
+): Promise<EmailResult> {
+  const apiKey = env.RESEND_API_KEY?.trim();
+  if (!apiKey) {
+    console.warn("[Resend] 未检测到 RESEND_API_KEY");
+    return { ok: false, error: "Worker 未配置 RESEND_API_KEY 密钥" };
+  }
 
-  <script>
-    const form = document.getElementById('createForm');
-    const result = document.getElementById('result');
-    const btn = document.getElementById('submitBtn');
+  const ok = await consumeQuota(env.DB, 1);
+  if (!ok) {
+    return { ok: false, error: "已达到今日 95 封安全发信限额" };
+  }
 
-    form.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      btn.disabled = true;
-      btn.textContent = '正在唤醒独立沙盒...';
-      const fd = new FormData(form);
-      const payload = {
-        title: fd.get('title'),
-        slug: fd.get('slug'),
-        theme: fd.get('theme'),
-        hours: Number(fd.get('hours')),
-        creatorEmail: fd.get('creatorEmail'),
-      };
+  const res = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+      "User-Agent": "58zy-vip/1.0",
+    },
+    body: JSON.stringify({
+      from: env.MAIL_FROM,
+      to: [payload.to],
+      subject: payload.subject,
+      html: payload.html,
+    }),
+  });
 
-      try {
-        const res = await fetch('/api/rooms', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-        const raw = await res.text();
-        let data;
-        try {
-          data = JSON.parse(raw);
-        } catch {
-          throw new Error(`接口返回异常 (HTTP ${res.status})，请检查 D1 与 Worker 日志`);
-        }
-        if (!res.ok) throw new Error(data.error || '创建失败');
+  const bodyText = await res.text();
+  if (!res.ok) {
+    console.error("[Resend Error]", res.status, bodyText);
+    return { ok: false, error: `Resend ${res.status}: ${bodyText}` };
+  }
 
-        localStorage.setItem(`zy58_admin_${data.slug}`, data.adminToken);
-        const sep = data.roomUrl.includes('?') ? '&' : '?';
-        const enterUrl = `${data.roomUrl}${sep}admin=${encodeURIComponent(data.adminToken)}`;
+  console.log("[Resend Sent]", bodyText);
+  return { ok: true };
+}
 
-        result.style.display = 'block';
-        result.innerHTML = `
-          <div class="badge">READY</div>
-          <h2 style="margin:10px 0 6px;">专属空间已开启！</h2>
-          <p class="muted">管理员密钥：<b>${data.adminToken}</b>（已在当前设备自动保存）</p>
-          ${data.emailNotice ? `<p class="muted" style="margin-top:6px;">${data.emailNotice}</p>` : ''}
-          <a class="btn" href="${enterUrl}">进入 ${data.slug}.58zy.vip →</a>
-        `;
-        result.scrollIntoView({ behavior: 'smooth' });
-      } catch (err) {
-        alert(err.message);
-      } finally {
-        btn.disabled = false;
-        btn.textContent = '✨ 1秒生成专属空间';
-      }
-    });
-  </script>
-</body>
-</html>
+export async function sendResendBatch(
+  env: EmailEnv,
+  emails: Array<{ to: string; subject: string; html: string }>
+): Promise<EmailResult> {
+  const uniqueMap = new Map<string, { to: string; subject: string; html: string }>();
+  for (const item of emails) {
+    const clean = item.to.trim().toLowerCase();
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean) && !uniqueMap.has(clean)) {
+      uniqueMap.set(clean, { ...item, to: clean });
+    }
+  }
+
+  const list = Array.from(uniqueMap.values()).slice(0, 95);
+  if (!list.length) return { ok: true };
+
+  const apiKey = env.RESEND_API_KEY?.trim();
+  if (!apiKey) {
+    console.warn("[Resend Batch] 未检测到 RESEND_API_KEY");
+    return { ok: false, error: "Worker 未配置 RESEND_API_KEY 密钥" };
+  }
+
+  const ok = await consumeQuota(env.DB, list.length);
+  if (!ok) return { ok: false, error: "已达到今日发信安全限额" };
+
+  const res = await fetch("https://api.resend.com/emails/batch", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+      "User-Agent": "58zy-vip/1.0",
+    },
+    body: JSON.stringify(
+      list.map((item) => ({
+        from: env.MAIL_FROM,
+        to: [item.to],
+        subject: item.subject,
+        html: item.html,
+      }))
+    ),
+  });
+
+  const bodyText = await res.text();
+  if (!res.ok) {
+    console.error("[Resend Batch Error]", res.status, bodyText);
+    return { ok: false, error: `Resend Batch ${res.status}: ${bodyText}` };
+  }
+
+  console.log("[Resend Batch Sent]", bodyText);
+  return { ok: true };
+}
