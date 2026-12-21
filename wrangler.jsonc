@@ -6,17 +6,26 @@
   "observability": { "enabled": true },
 
   // 静态资源托管（CSS/HTML 等通过 ASSETS 免费分发）
-  // 注意：public 里没有 index.html，所以根路径 "/" 会自动交给 Worker 处理泛域名判断
   "assets": {
     "directory": "./public",
     "binding": "ASSETS"
   },
 
-  // 绑定主域名与泛域名路由（开启小黄云后生效）
+  // 绑定主域名与泛域名路由
   "routes": [
     { "pattern": "58zy.vip/*", "zone_name": "58zy.vip" },
     { "pattern": "*.58zy.vip/*", "zone_name": "58zy.vip" }
   ],
+
+  // 接入 Cloudflare Workers AI（一句话造梦机驱动）
+  "ai": {
+    "binding": "AI"
+  },
+
+  // 每天 UTC 04:00（北京时间中午 12:00）自动巡检并寄出到期的时光胶囊邮件
+  "triggers": {
+    "crons": ["0 4 * * *"]
+  },
 
   // 每个子域名对应一个独立 SQLite Durable Object 实例
   "durable_objects": {
@@ -44,6 +53,6 @@
 
   "vars": {
     "ROOT_DOMAIN": "58zy.vip",
-    "MAIL_FROM": "58小时空间 <memory@mail.58zy.vip>"
+    "MAIL_FROM": "58ZY VIP <memory@mail.58zy.vip>"
   }
-}
+}=
