@@ -1,0 +1,49 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "zy58-ghost-apps",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-20",
+  "observability": { "enabled": true },
+
+  // 静态资源托管（CSS/HTML 等通过 ASSETS 免费分发）
+  // 注意：public 里没有 index.html，所以根路径 "/" 会自动交给 Worker 处理泛域名判断
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS"
+  },
+
+  // 绑定主域名与泛域名路由（开启小黄云后生效）
+  "routes": [
+    { "pattern": "58zy.vip/*", "zone_name": "58zy.vip" },
+    { "pattern": "*.58zy.vip/*", "zone_name": "58zy.vip" }
+  ],
+
+  // 每个子域名对应一个独立 SQLite Durable Object 实例
+  "durable_objects": {
+    "bindings": [
+      { "name": "ROOM_DO", "class_name": "GhostRoom" }
+    ]
+  },
+
+  // 开启免费版 SQLite 存储后端
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["GhostRoom"]
+    }
+  ],
+
+  // 全局索引与永久《回忆杂志》归档库
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "zy58-db",
+      "database_id": "98189952-c016-45be-b7dc-df9c54de8e98"
+    }
+  ],
+
+  "vars": {
+    "ROOT_DOMAIN": "58zy.vip",
+    "MAIL_FROM": "58小时空间 <memory@mail.58zy.vip>"
+  }
+}
