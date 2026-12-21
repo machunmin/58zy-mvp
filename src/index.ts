@@ -1,565 +1,360 @@
-import { DurableObject } from "cloudflare:workers";
-import { sendResendBatch } from "./email";
-import {
-  AiEnv,
-  captionPolaroidImage,
-  drawIcebreakerTask,
-  parseReceiptImage,
-  writeClosingEditorial,
-} from "./ai";
-
-export interface Env extends AiEnv {
-  ROOM_DO: DurableObjectNamespace<GhostRoom>;
-  DB: D1Database;
-  ASSETS: Fetcher;
-  RESEND_API_KEY?: string;
-  ROOT_DOMAIN: string;
-  MAIL_FROM: string;
-}
-
-interface RoomMeta {
-  slug: string;
-  title: string;
-  theme: string;
-  expireAt: number;
-  revealAt: number;
-  darkroom: boolean;
-  adminToken: string;
-  roomUrl: string;
-}
-
-interface MomentRow {
-  id: number;
-  author: string;
-  kind: string;
-  content: string;
-  caption?: string;
-  amount_cents: number;
-  created_at: number;
-}
-
-const VALID_IMAGE_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
-
-export class GhostRoom extends DurableObject<Env> {
-  private isArchiving = false;
-
-  constructor(ctx: DurableObjectState, env: Env) {
-    super(ctx, env);
-    this.ctx.blockConcurrencyWhile(async () => {
-      this.ctx.storage.sql.exec(`
-        CREATE TABLE IF NOT EXISTS kv_meta (
-          k TEXT PRIMARY KEY,
-          v TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS moments (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          author TEXT NOT NULL,
-          kind TEXT NOT NULL,
-          content TEXT NOT NULL,
-          caption TEXT DEFAULT '',
-          amount_cents INTEGER NOT NULL DEFAULT 0,
-          created_at INTEGER NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS votes (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          topic TEXT NOT NULL,
-          opt_a TEXT NOT NULL,
-          opt_b TEXT NOT NULL,
-          count_a INTEGER NOT NULL DEFAULT 0,
-          count_b INTEGER NOT NULL DEFAULT 0
-        );
-        CREATE TABLE IF NOT EXISTS subscribers (
-          email TEXT PRIMARY KEY
-        );
-      `);
-      // 兼容老房间表结构平滑升级
-      try {
-        this.ctx.storage.sql.exec("ALTER TABLE moments ADD COLUMN caption TEXT DEFAULT ''");
-      } catch {}
-    });
-  }
-
-  private getMeta(): RoomMeta | null {
-    const row = this.ctx.storage.sql
-      .exec<{ v: string }>("SELECT v FROM kv_meta WHERE k = 'meta'")
-      .toArray()[0];
-    return row ? (JSON.parse(row.v) as RoomMeta) : null;
-  }
-
-  private buildState() {
-    const meta = this.getMeta();
-    const expenseRows = this.ctx.storage.sql
-      .exec<MomentRow>(
-        "SELECT id, author, kind, content, COALESCE(caption,'') as caption, amount_cents, created_at FROM moments WHERE kind = 'expense' ORDER BY id DESC"
-      )
-      .toArray();
-    const feedRows = this.ctx.storage.sql
-      .exec<MomentRow>(
-        "SELECT id, author, kind, content, COALESCE(caption,'') as caption, amount_cents, created_at FROM moments WHERE kind != 'expense' ORDER BY id DESC LIMIT 80"
-      )
-      .toArray();
-
-    const now = Date.now();
-    const isLocked = Boolean(meta?.darkroom && meta.revealAt > now);
-
-    const moments = [...feedRows, ...expenseRows]
-      .sort((a, b) => b.id - a.id)
-      .map((m) => {
-        if (m.kind === "photo" && isLocked) {
-          return { ...m, content: "", caption: "", locked: true };
-        }
-        return { ...m, locked: false };
-      });
-
-    const vote =
-      this.ctx.storage.sql
-        .exec("SELECT id, topic, opt_a, opt_b, count_a, count_b FROM votes ORDER BY id DESC LIMIT 1")
-        .toArray()[0] ?? null;
-    const subCountRow = this.ctx.storage.sql
-      .exec<{ c: number }>("SELECT COUNT(*) as c FROM subscribers")
-      .toArray()[0];
-
-    const publicMeta = meta
-      ? {
-          slug: meta.slug,
-          title: meta.title,
-          theme: meta.theme,
-          expireAt: meta.expireAt,
-          revealAt: meta.revealAt,
-          darkroom: meta.darkroom,
-          roomUrl: meta.roomUrl,
-        }
-      : null;
-
-    return {
-      status: "active",
-      meta: publicMeta,
-      moments,
-      vote,
-      subscriberCount: subCountRow?.c ?? 0,
-    };
-  }
-
-  private broadcast(payload: unknown) {
-    const msg = JSON.stringify(payload);
-    for (const ws of this.ctx.getWebSockets()) {
-      try {
-        ws.send(msg);
-      } catch {}
-    }
-  }
-
-  async fetch(request: Request): Promise<Response> {
-    const url = new URL(request.url);
-
-    if (url.pathname === "/ws" && request.headers.get("Upgrade") === "websocket") {
-      const pair = new WebSocketPair();
-      const [client, server] = Object.values(pair);
-      this.ctx.acceptWebSocket(server);
-      server.send(JSON.stringify({ type: "sync", data: this.buildState() }));
-      return new Response(null, { status: 101, webSocket: client });
-    }
-
-    if (url.pathname === "/internal/init" && request.method === "POST") {
-      const body = (await request.json()) as RoomMeta & {
-        creatorEmail?: string;
-        welcomeNote?: string;
-        voteTopic?: string;
-        voteOptA?: string;
-        voteOptB?: string;
-      };
-
-      const meta: RoomMeta = {
-        slug: body.slug,
-        title: body.title,
-        theme: body.theme,
-        expireAt: body.expireAt,
-        revealAt: body.revealAt || 0,
-        darkroom: Boolean(body.darkroom),
-        adminToken: body.adminToken,
-        roomUrl: body.roomUrl,
-      };
-
-      this.ctx.storage.sql.exec(
-        "INSERT OR REPLACE INTO kv_meta (k, v) VALUES ('meta', ?)",
-        JSON.stringify(meta)
-      );
-
-      const welcome =
-        (body.welcomeNote || "").trim() ||
-        `欢迎来到「${meta.title}」！倒计时归零后，临时数据将被彻底销毁，仅封存数字纪念杂志。`;
-
-      this.ctx.storage.sql.exec(
-        "INSERT INTO moments (author, kind, content, caption, amount_cents, created_at) VALUES (?, 'note', ?, '', 0, ?)",
-        "空间守护灵",
-        welcome,
-        Date.now()
-      );
-
-      this.ctx.storage.sql.exec(
-        "INSERT INTO votes (topic, opt_a, opt_b, count_a, count_b) VALUES (?, ?, ?, 1, 0)",
-        (body.voteTopic || "").trim() || "今晚的第一轮活动是？",
-        (body.voteOptA || "").trim() || "微醺夜聊局",
-        (body.voteOptB || "").trim() || "城市夜游探险"
-      );
-
-      if (body.creatorEmail) {
-        this.ctx.storage.sql.exec(
-          "INSERT OR IGNORE INTO subscribers (email) VALUES (?)",
-          body.creatorEmail
-        );
-      }
-
-      await this.ctx.storage.setAlarm(meta.expireAt);
-      return Response.json({ ok: true });
-    }
-
-    if (url.pathname === "/internal/seal-expired" && request.method === "POST") {
-      await this.archiveAndSelfDestruct();
-      return Response.json({ ok: true });
-    }
-
-    if (url.pathname === "/api/state") {
-      return Response.json(this.buildState());
-    }
-
-    // 1. Gemini 拍小票自动识别 AA 金额与明细
-    if (url.pathname === "/api/ai/receipt" && request.method === "POST") {
-      const body = (await request.json()) as { image?: string };
-      const img = (body.image || "").trim();
-      if (!img || img.length > 300_000 || !VALID_IMAGE_RE.test(img)) {
-        return Response.json({ error: "请上传有效的清晰小票图片" }, { status: 400 });
-      }
-      const parsed = await parseReceiptImage(this.env, img);
-      if (!parsed) {
-        return Response.json(
-          { error: "未识别到清晰金额（请检查 GEMINI_API_KEY 或重拍清晰一点）" },
-          { status: 422 }
-        );
-      }
-      return Response.json(parsed);
-    }
-
-    // 2. Groq 0.2秒聚会搞事任务盲盒
-    if (url.pathname === "/api/ai/task" && request.method === "POST") {
-      const meta = this.getMeta();
-      const recentNotes = this.ctx.storage.sql
-        .exec<{ content: string }>(
-          "SELECT content FROM moments WHERE kind = 'note' ORDER BY id DESC LIMIT 5"
-        )
-        .toArray()
-        .map((r) => r.content);
-
-      const card = await drawIcebreakerTask(this.env, meta?.title || "聚会", recentNotes);
-      this.ctx.storage.sql.exec(
-        "INSERT INTO moments (author, kind, content, caption, amount_cents, created_at) VALUES (?, 'note', ?, '', 0, ?)",
-        `🎲 ${card.tag}`,
-        card.task,
-        Date.now()
-      );
-      const state = this.buildState();
-      this.broadcast({ type: "sync", data: state });
-      return Response.json({ ...state, drawn: card });
-    }
-
-    if (url.pathname === "/api/moment" && request.method === "POST") {
-      const body = (await request.json()) as {
-        author?: string;
-        kind?: "note" | "photo" | "expense";
-        content?: string;
-        amountCents?: number;
-        aiCaption?: boolean;
-      };
-      const author = (body.author || "旅伴").trim().slice(0, 16) || "旅伴";
-      const kind = ["note", "photo", "expense"].includes(body.kind || "") ? body.kind! : "note";
-      const content = (body.content || "").trim();
-      const amountCents = Math.max(0, Math.min(10_000_000, Math.floor(body.amountCents || 0)));
-
-      if (!content) return Response.json({ error: "内容不能为空" }, { status: 400 });
-
-      let caption = "";
-      if (kind === "photo") {
-        if (content.length > 180_000 || !VALID_IMAGE_RE.test(content)) {
-          return Response.json({ error: "仅支持小于 130KB 的标准图片格式" }, { status: 400 });
-        }
-        const photoCountRow = this.ctx.storage.sql
-          .exec<{ c: number }>("SELECT COUNT(*) as c FROM moments WHERE kind = 'photo'")
-          .toArray()[0];
-        if ((photoCountRow?.c ?? 0) >= 24) {
-          return Response.json({ error: "本场胶片卷（24张）已拍满啦！" }, { status: 400 });
-        }
-        if (body.aiCaption !== false) {
-          const meta = this.getMeta();
-          caption = await captionPolaroidImage(this.env, content, meta?.title || "聚会");
-        }
-      }
-
-      if (kind === "expense" && amountCents <= 0) {
-        return Response.json({ error: "请输入大于 0 的金额" }, { status: 400 });
-      }
-
-      this.ctx.storage.sql.exec(
-        "INSERT INTO moments (author, kind, content, caption, amount_cents, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-        author,
-        kind,
-        kind === "photo" ? content : content.slice(0, 300),
-        caption,
-        amountCents,
-        Date.now()
-      );
-
-      const state = this.buildState();
-      this.broadcast({ type: "sync", data: state });
-      return Response.json(state);
-    }
-
-    if (url.pathname === "/api/moment/delete" && request.method === "POST") {
-      const body = (await request.json()) as { id?: number; author?: string; token?: string };
-      const id = Number(body.id);
-      if (!id) return Response.json({ error: "缺少记录 ID" }, { status: 400 });
-
-      const target = this.ctx.storage.sql
-        .exec<{ author: string }>("SELECT author FROM moments WHERE id = ?", id)
-        .toArray()[0];
-      if (!target) return Response.json({ error: "记录不存在" }, { status: 404 });
-
-      const meta = this.getMeta();
-      const isAdmin = meta && body.token && body.token === meta.adminToken;
-      const isAuthor = body.author && body.author.trim() === target.author;
-      if (!isAdmin && !isAuthor) {
-        return Response.json({ error: "仅发布者本人或管理员可删除" }, { status: 403 });
-      }
-
-      this.ctx.storage.sql.exec("DELETE FROM moments WHERE id = ?", id);
-      const state = this.buildState();
-      this.broadcast({ type: "sync", data: state });
-      return Response.json(state);
-    }
-
-    if (url.pathname === "/api/reveal-now" && request.method === "POST") {
-      const body = (await request.json()) as { token?: string };
-      const meta = this.getMeta();
-      if (!meta || body.token !== meta.adminToken) {
-        return Response.json({ error: "仅管理员可提前开灯显影" }, { status: 403 });
-      }
-      meta.darkroom = false;
-      meta.revealAt = 0;
-      this.ctx.storage.sql.exec(
-        "INSERT OR REPLACE INTO kv_meta (k, v) VALUES ('meta', ?)",
-        JSON.stringify(meta)
-      );
-      const state = this.buildState();
-      this.broadcast({ type: "sync", data: state });
-      return Response.json(state);
-    }
-
-    if (url.pathname === "/api/vote" && request.method === "POST") {
-      const body = (await request.json()) as { choice: "a" | "b" };
-      const col = body.choice === "b" ? "count_b" : "count_a";
-      this.ctx.storage.sql.exec(
-        `UPDATE votes SET ${col} = ${col} + 1 WHERE id = (SELECT MAX(id) FROM votes)`
-      );
-      const state = this.buildState();
-      this.broadcast({ type: "sync", data: state });
-      return Response.json(state);
-    }
-
-    if (url.pathname === "/api/vote/new" && request.method === "POST") {
-      const body = (await request.json()) as { topic?: string; optA?: string; optB?: string };
-      const topic = (body.topic || "").trim().slice(0, 40);
-      const optA = (body.optA || "").trim().slice(0, 20);
-      const optB = (body.optB || "").trim().slice(0, 20);
-      if (!topic || !optA || !optB) {
-        return Response.json({ error: "请填完整投票题目和两个选项" }, { status: 400 });
-      }
-      this.ctx.storage.sql.exec(
-        "INSERT INTO votes (topic, opt_a, opt_b, count_a, count_b) VALUES (?, ?, ?, 0, 0)",
-        topic,
-        optA,
-        optB
-      );
-      const state = this.buildState();
-      this.broadcast({ type: "sync", data: state });
-      return Response.json(state);
-    }
-
-    if (url.pathname === "/api/subscribe" && request.method === "POST") {
-      const body = (await request.json()) as { email?: string };
-      const email = (body.email || "").trim().toLowerCase();
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-        return Response.json({ error: "邮箱格式不正确" }, { status: 400 });
-      }
-      this.ctx.storage.sql.exec("INSERT OR IGNORE INTO subscribers (email) VALUES (?)", email);
-      const state = this.buildState();
-      this.broadcast({ type: "sync", data: state });
-      return Response.json({ ok: true, subscriberCount: state.subscriberCount });
-    }
-
-    if (url.pathname === "/api/seal-now" && request.method === "POST") {
-      const body = (await request.json()) as { token?: string };
-      const meta = this.getMeta();
-      if (!meta || body.token !== meta.adminToken) {
-        return Response.json({ error: "管理员密钥不正确" }, { status: 403 });
-      }
-      await this.archiveAndSelfDestruct();
-      return Response.json({ ok: true, archived: true });
-    }
-
-    return new Response("Not Found", { status: 404 });
-  }
-
-  async webSocketMessage(_ws: WebSocket, _message: string | ArrayBuffer) {}
-
-  async webSocketClose(ws: WebSocket, code: number, reason: string) {
-    ws.close(code, reason);
-  }
-
-  async alarm() {
-    await this.archiveAndSelfDestruct();
-  }
-
-  private async archiveAndSelfDestruct() {
-    if (this.isArchiving) return;
-    const meta = this.getMeta();
-    if (!meta) return;
-
-    this.isArchiving = true;
-    try {
-      const allMoments = this.ctx.storage.sql
-        .exec<MomentRow>(
-          "SELECT id, author, kind, content, COALESCE(caption,'') as caption, amount_cents, created_at FROM moments ORDER BY id ASC"
-        )
-        .toArray();
-
-      const subscribers = this.ctx.storage.sql
-        .exec<{ email: string }>("SELECT email FROM subscribers")
-        .toArray()
-        .map((r) => r.email);
-
-      const expenses = allMoments.filter((m) => m.kind === "expense");
-      const totalExpenseCents = expenses.reduce((sum, m) => sum + m.amount_cents, 0);
-
-      const paidByPerson: Record<string, number> = {};
-      for (const e of expenses) {
-        paidByPerson[e.author] = (paidByPerson[e.author] || 0) + e.amount_cents;
-      }
-
-      const notes = allMoments.filter((m) => m.kind === "note").slice(0, 35);
-      let photos = allMoments.filter((m) => m.kind === "photo").slice(0, 8);
-      const photoCount = allMoments.filter((m) => m.kind === "photo").length;
-
-      // DeepSeek 主编登场：撰写本期刊首语 + 人物趣味颁奖台
-      const editorialData = await writeClosingEditorial(this.env, {
-        title: meta.title,
-        notes: notes.filter((n) => n.author !== "空间守护灵"),
-        paidByPerson,
-        photoCount,
-      });
-
-      const buildZine = (photoList: MomentRow[]) => ({
-        title: meta.title,
-        slug: meta.slug,
-        theme: meta.theme,
-        archivedAt: Date.now(),
-        editorial: editorialData.editorial,
-        awards: editorialData.awards,
-        stats: {
-          momentCount: allMoments.length,
-          photoCount,
-          totalExpenseYuan: (totalExpenseCents / 100).toFixed(2),
-        },
-        paidByPerson,
-        photos: photoList,
-        notes,
-        expenses,
-      });
-
-      let zine = buildZine(photos);
-      while (JSON.stringify(zine).length > 1_500_000 && photos.length > 0) {
-        photos = photos.slice(0, -1);
-        zine = buildZine(photos);
-      }
-
-      await this.env.DB.prepare("UPDATE rooms SET status = 'archived', zine_json = ? WHERE slug = ?")
-        .bind(JSON.stringify(zine), meta.slug)
-        .run();
-
-      this.broadcast({ type: "archived", zine });
-      for (const ws of this.ctx.getWebSockets()) {
-        try {
-          ws.close(1000, "58h expired");
-        } catch {}
-      }
-
-      if (subscribers.length > 0) {
-        try {
-          const awardsHtml = (editorialData.awards || [])
-            .map(
-              (a) =>
-                `<p style="margin:6px 0;"><b>${escapeHtml(a.badge)}</b> · ${escapeHtml(a.winner)} <span style="color:#666;font-size:13px;">（${escapeHtml(a.reason)}）</span></p>`
-            )
-            .join("");
-
-          const notesHtml = notes
-            .slice(0, 8)
-            .map(
-              (n) =>
-                `<li style="margin:6px 0;"><b>${escapeHtml(n.author)}</b>：${escapeHtml(n.content)}</li>`
-            )
-            .join("");
-
-          const expenseRowsHtml = Object.entries(paidByPerson)
-            .map(
-              ([name, cents]) =>
-                `<p style="margin:4px 0;font-size:13px;">• ${escapeHtml(name)} 垫付：<b>¥${(cents / 100).toFixed(2)}</b></p>`
-            )
-            .join("");
-
-          const html = `
-            <div style="font-family:-apple-system,BlinkMacSystemFont,sans-serif;max-width:560px;margin:0 auto;background:#F7F4EF;padding:28px;border-radius:16px;color:#1A1917;">
-              <div style="font-size:12px;letter-spacing:2px;color:#D95D39;font-weight:700;">58ZY.VIP · MEMORY ARCHIVE</div>
-              <h1 style="margin:8px 0 12px;font-size:24px;">《${escapeHtml(meta.title)}》已优雅谢幕</h1>
-              <blockquote style="background:#fff;margin:14px 0;padding:16px;border-left:4px solid #D95D39;border-radius:8px;line-height:1.7;color:#333;">
-                ${escapeHtml(editorialData.editorial)}
-              </blockquote>
-              ${awardsHtml ? `<div style="background:#fff;padding:16px;border-radius:12px;margin:14px 0;border:1px solid #E5DFD5;"><div style="font-weight:700;margin-bottom:6px;">🏅 本场趣味颁奖台</div>${awardsHtml}</div>` : ""}
-              <div style="background:#fff;padding:16px;border-radius:12px;margin:14px 0;border:1px solid #E5DFD5;">
-                <p style="margin:0 0 8px;">📸 拍立得照片：<b>${zine.stats.photoCount}</b> 张（点击下方打开完整画册）</p>
-                <p style="margin:0 0 8px;">🧾 AA 总消费：<b>¥${zine.stats.totalExpenseYuan}</b></p>
-                ${expenseRowsHtml}
-              </div>
-              ${notesHtml ? `<h3 style="margin:16px 0 8px;">✨ 现场金句摘录</h3><ul style="padding-left:18px;line-height:1.6;">${notesHtml}</ul>` : ""}
-              <div style="margin-top:24px;">
-                <a href="${escapeHtml(meta.roomUrl)}" style="display:inline-block;background:#1A1917;color:#F7F4EF;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:600;">打开《数字纪念杂志》完整版 →</a>
-              </div>
-              <p style="margin-top:24px;font-size:12px;color:#999;">由 mail.58zy.vip 自动投递 · 用完即走，记忆长存</p>
-            </div>
-          `;
-
-          await sendResendBatch(
-            this.env,
-            subscribers.map((to) => ({
-              to,
-              subject: `📮 你的「${meta.title}」58小时数字纪念报已送达`,
-              html,
-            }))
-          );
-        } catch (emailErr) {
-          console.error("[Email Send Failed during Archive]", emailErr);
-        }
-      }
-
-      await this.ctx.storage.deleteAll();
-    } finally {
-      this.isArchiving = false;
-    }
-  }
-}
+import { GhostRoom, Env } from "./room";
+import { sendResendEmail } from "./email";
+import { generateVibe } from "./ai";
+
+export { GhostRoom };
+
+const RESERVED_SLUGS = new Set(["www", "mail", "api", "admin", "app", "cdn", "static"]);
+const VALID_THEMES = new Set(["film", "forest", "y2k", "midnight"]);
+const VALID_SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$/;
 
 function escapeHtml(str: string): string {
-  return str
+  return String(str)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
+
+// 从 /r/slug 路径或 ?room=slug 参数识别房间（不再依赖泛域名）
+function resolveRoomSlug(request: Request): { slug: string | null; isRoomPage: boolean } {
+  const url = new URL(request.url);
+  const pathMatch = url.pathname.match(/^\/r\/([a-z0-9-]+)\/?$/i);
+  if (pathMatch) {
+    return { slug: pathMatch[1].toLowerCase(), isRoomPage: true };
+  }
+  const paramSlug = url.searchParams.get("room") || request.headers.get("x-room-slug");
+  return {
+    slug: paramSlug ? paramSlug.trim().toLowerCase() : null,
+    isRoomPage: url.pathname === "/" && Boolean(paramSlug),
+  };
+}
+
+async function checkIpRateLimit(db: D1Database, key: string, maxPerHour: number): Promise<boolean> {
+  const now = Date.now();
+  const row = await db
+    .prepare("SELECT count, reset_at FROM rate_limits WHERE ip = ?")
+    .bind(key)
+    .first<{ count: number; reset_at: number }>();
+
+  if (!row || now > row.reset_at) {
+    await db
+      .prepare("INSERT OR REPLACE INTO rate_limits (ip, count, reset_at) VALUES (?, 1, ?)")
+      .bind(key, now + 3600_000)
+      .run();
+    return true;
+  }
+  if (row.count >= maxPerHour) return false;
+  await db.prepare("UPDATE rate_limits SET count = count + 1 WHERE ip = ?").bind(key).run();
+  return true;
+}
+
+async function ensureCapsulesTable(db: D1Database) {
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS capsules (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        room_slug TEXT NOT NULL,
+        room_title TEXT NOT NULL,
+        author TEXT NOT NULL,
+        email TEXT NOT NULL,
+        message TEXT NOT NULL,
+        send_at INTEGER NOT NULL,
+        sent INTEGER NOT NULL DEFAULT 0
+      )`
+    )
+    .run();
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    try {
+      const url = new URL(request.url);
+      const { slug, isRoomPage } = resolveRoomSlug(request);
+
+      // ==========================================
+      // 分支 A：具体活动空间 (/r/slug 或 ?room=slug)
+      // ==========================================
+      if (slug) {
+        let roomRecord = await env.DB.prepare(
+          "SELECT slug, title, status, expire_at, zine_json FROM rooms WHERE slug = ?"
+        )
+          .bind(slug)
+          .first<{
+            slug: string;
+            title: string;
+            status: string;
+            expire_at: number;
+            zine_json: string | null;
+          }>();
+
+        if (!roomRecord) {
+          return new Response(
+            `<!doctype html><meta charset="utf-8"><body style="font-family:sans-serif;text-align:center;padding:60px;background:#F7F4EF;color:#1A1917;">
+              <h1>🍃 这个 58 小时空间不存在或已消散</h1>
+              <p><a href="/" style="color:#D95D39;">回到 ${escapeHtml(env.ROOT_DOMAIN)} 创建一个新的 →</a></p>
+            </body>`,
+            { status: 404, headers: { "content-type": "text/html; charset=utf-8" } }
+          );
+        }
+
+        if (roomRecord.status === "active" && Date.now() >= roomRecord.expire_at) {
+          const stub = env.ROOM_DO.get(env.ROOM_DO.idFromName(slug));
+          await stub.fetch("https://internal/internal/seal-expired", { method: "POST" });
+          const refreshed = await env.DB.prepare(
+            "SELECT slug, title, status, expire_at, zine_json FROM rooms WHERE slug = ?"
+          )
+            .bind(slug)
+            .first<typeof roomRecord>();
+          if (refreshed) roomRecord = refreshed;
+        }
+
+        if (url.pathname === "/api/capsules" && request.method === "POST") {
+          const body = (await request.json()) as {
+            author?: string;
+            email?: string;
+            message?: string;
+            days?: number;
+          };
+          const email = (body.email || "").trim().toLowerCase();
+          const message = (body.message || "").trim().slice(0, 400);
+          const author = (body.author || "旅伴").trim().slice(0, 16) || "旅伴";
+          const days = [7, 30, 365].includes(Number(body.days)) ? Number(body.days) : 365;
+
+          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+            return Response.json({ error: "请输入有效的收件邮箱" }, { status: 400 });
+          }
+          if (!message) {
+            return Response.json({ error: "写下一句想说的话吧" }, { status: 400 });
+          }
+
+          await ensureCapsulesTable(env.DB);
+          const sendAt = Date.now() + days * 86_400_000;
+          await env.DB.prepare(
+            "INSERT INTO capsules (room_slug, room_title, author, email, message, send_at) VALUES (?, ?, ?, ?, ?, ?)"
+          )
+            .bind(slug, roomRecord.title, author, email, message, sendAt)
+            .run();
+
+          return Response.json({ ok: true, days, sendAt });
+        }
+
+        if (isRoomPage && request.method === "GET") {
+          return env.ASSETS.fetch(new URL("/room.html", request.url));
+        }
+
+        if (roomRecord.status === "archived") {
+          if (url.pathname === "/api/state") {
+            return Response.json({
+              status: "archived",
+              zine: roomRecord.zine_json ? JSON.parse(roomRecord.zine_json) : null,
+            });
+          }
+          return Response.json({ error: "该微应用已完成使命并封存" }, { status: 410 });
+        }
+
+        if (url.pathname.startsWith("/api/ai/") && request.method === "POST") {
+          const ip = request.headers.get("cf-connecting-ip") || "local";
+          const ok = await checkIpRateLimit(env.DB, `roomai:${ip}`, 30);
+          if (!ok) {
+            return Response.json({ error: "AI 交互太频繁啦，休息一会再试" }, { status: 429 });
+          }
+        }
+
+        const stub = env.ROOM_DO.get(env.ROOM_DO.idFromName(slug));
+        return stub.fetch(request);
+      }
+
+      // ==========================================
+      // 分支 B：固定二级域名官网 (go.58zy.vip)
+      // ==========================================
+      if (url.pathname === "/" && request.method === "GET") {
+        return env.ASSETS.fetch(new URL("/home.html", request.url));
+      }
+
+      if (url.pathname === "/api/ai-vibe" && request.method === "POST") {
+        const ip = request.headers.get("cf-connecting-ip") || "local";
+        const ok = await checkIpRateLimit(env.DB, `ai:${ip}`, 25);
+        if (!ok) {
+          return Response.json({ error: "AI 灵感调用太快啦，请稍后再试" }, { status: 429 });
+        }
+        const body = (await request.json()) as { prompt?: string };
+        const prompt = (body.prompt || "").trim();
+        if (prompt.length < 3) {
+          return Response.json({ error: "多描述几个字，AI 才能捕捉氛围感哦" }, { status: 400 });
+        }
+
+        const vibe = await generateVibe(env, prompt);
+        const exists = await env.DB.prepare("SELECT slug FROM rooms WHERE slug = ?")
+          .bind(vibe.slug)
+          .first();
+        if (exists) {
+          const base = vibe.slug.replace(/-+$/, "").slice(0, 14);
+          vibe.slug = `${base}-${Math.floor(10 + Math.random() * 89)}`;
+        }
+        return Response.json(vibe);
+      }
+
+      if (url.pathname === "/api/rooms" && request.method === "POST") {
+        const ip = request.headers.get("cf-connecting-ip") || "local";
+        const allowed = await checkIpRateLimit(env.DB, ip, 10);
+        if (!allowed) {
+          return Response.json({ error: "创建过于频繁，请 1 小时后再试" }, { status: 429 });
+        }
+
+        const body = (await request.json()) as {
+          slug?: string;
+          title?: string;
+          theme?: string;
+          hours?: number;
+          darkroom?: boolean;
+          welcomeNote?: string;
+          voteTopic?: string;
+          voteOptA?: string;
+          voteOptB?: string;
+          creatorEmail?: string;
+        };
+
+        const rawSlug = (body.slug || "").trim().toLowerCase();
+        if (!VALID_SLUG_RE.test(rawSlug) || RESERVED_SLUGS.has(rawSlug)) {
+          return Response.json(
+            { error: "房间代号需为 2~24 位小写字母、数字或中间短横线" },
+            { status: 400 }
+          );
+        }
+
+        const title = (body.title || "周末限定小世界").trim().slice(0, 32);
+        const theme = VALID_THEMES.has(body.theme || "") ? body.theme! : "film";
+        const creatorEmail = (body.creatorEmail || "").trim().toLowerCase();
+        const hours =
+          typeof body.hours === "number" && body.hours > 0 && body.hours <= 168 ? body.hours : 58;
+        const darkroom = Boolean(body.darkroom);
+
+        const existing = await env.DB.prepare("SELECT slug FROM rooms WHERE slug = ?")
+          .bind(rawSlug)
+          .first();
+        if (existing) {
+          return Response.json({ error: `代号 ${rawSlug} 已被占用，换一个试试` }, { status: 409 });
+        }
+
+        const now = Date.now();
+        const durationMs = Math.round(hours * 3600 * 1000);
+        const expireAt = now + durationMs;
+        const revealAt = darkroom
+          ? expireAt - Math.min(2 * 3600_000, Math.round(durationMs * 0.25))
+          : 0;
+        const adminToken = crypto.randomUUID().slice(0, 12);
+
+        const roomUrl = `${url.origin}/r/${rawSlug}`;
+
+        await env.DB.prepare(
+          `INSERT INTO rooms (slug, title, theme, creator_email, admin_token, status, created_at, expire_at)
+           VALUES (?, ?, ?, ?, ?, 'active', ?, ?)`
+        )
+          .bind(rawSlug, title, theme, creatorEmail || null, adminToken, now, expireAt)
+          .run();
+
+        const stub = env.ROOM_DO.get(env.ROOM_DO.idFromName(rawSlug));
+        await stub.fetch("https://internal/internal/init", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            slug: rawSlug,
+            title,
+            theme,
+            expireAt,
+            revealAt,
+            darkroom,
+            adminToken,
+            roomUrl,
+            creatorEmail: creatorEmail || undefined,
+            welcomeNote: body.welcomeNote,
+            voteTopic: body.voteTopic,
+            voteOptA: body.voteOptA,
+            voteOptB: body.voteOptB,
+          }),
+        });
+
+        let emailNotice = "";
+        if (creatorEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(creatorEmail)) {
+          const emailRes = await sendResendEmail(env, {
+            to: creatorEmail,
+            subject: `🗝️ 你的 58 小时空间「${title}」已激活`,
+            html: `
+              <div style="font-family:sans-serif;max-width:520px;margin:0 auto;background:#F7F4EF;padding:24px;border-radius:14px;color:#1A1917;">
+                <h2 style="margin-top:0;">✨「${escapeHtml(title)}」已上线</h2>
+                <p>专属访问地址：<br><a href="${escapeHtml(roomUrl)}" style="color:#D95D39;font-weight:bold;">${escapeHtml(roomUrl)}</a></p>
+                <p>管理员密钥（请妥善保存）：<code style="background:#fff;padding:4px 8px;border-radius:6px;">${escapeHtml(adminToken)}</code></p>
+                <p style="font-size:13px;color:#666;">倒计时结束后，应用将自动销毁并把《数字纪念报》寄送到参与者的邮箱。</p>
+              </div>
+            `,
+          });
+          emailNotice = emailRes.ok
+            ? `📧 已向 ${creatorEmail} 发送管理钥匙邮件`
+            : `⚠️ 邮件发送失败（${emailRes.error}）`;
+        }
+
+        return Response.json({ ok: true, slug: rawSlug, roomUrl, adminToken, expireAt, emailNotice });
+      }
+
+      return env.ASSETS.fetch(request);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error("[Worker Error]", msg);
+      if (new URL(request.url).pathname.startsWith("/api/")) {
+        return Response.json({ error: `服务端异常: ${msg}` }, { status: 500 });
+      }
+      return new Response(`服务端异常: ${msg}`, { status: 500 });
+    }
+  },
+
+  async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+    await ensureCapsulesTable(env.DB);
+    const now = Date.now();
+
+    const due = await env.DB.prepare(
+      "SELECT id, room_slug, room_title, author, email, message FROM capsules WHERE sent = 0 AND send_at <= ? LIMIT 20"
+    )
+      .bind(now)
+      .all<{
+        id: number;
+        room_slug: string;
+        room_title: string;
+        author: string;
+        email: string;
+        message: string;
+      }>();
+
+    for (const cap of due.results || []) {
+      const res = await sendResendEmail(env, {
+        to: cap.email,
+        subject: `⏳ 来自「${cap.room_title}」的时光胶囊准时送达`,
+        html: `
+          <div style="font-family:sans-serif;max-width:520px;margin:0 auto;background:#F7F4EF;padding:28px;border-radius:16px;color:#1A1917;">
+            <div style="font-size:11px;letter-spacing:2px;color:#D95D39;font-weight:700;">58ZY · TIME CAPSULE</div>
+            <h2 style="margin:8px 0 12px;">还记得那场「${escapeHtml(cap.room_title)}」吗？</h2>
+            <p style="color:#666;font-size:13px;">这是 <b>${escapeHtml(cap.author)}</b> 当时封印寄给未来的悄悄话：</p>
+            <blockquote style="background:#fff;margin:16px 0;padding:18px;border-left:4px solid #D95D39;border-radius:8px;font-size:16px;line-height:1.7;">
+              ${escapeHtml(cap.message)}
+            </blockquote>
+            <a href="https://${escapeHtml(env.ROOT_DOMAIN)}" style="display:inline-block;background:#1A1917;color:#fff;text-decoration:none;padding:10px 20px;border-radius:999px;font-size:14px;">回到 ${escapeHtml(env.ROOT_DOMAIN)} 开启下一场相聚 →</a>
+          </div>
+        `,
+      });
+      if (res.ok) {
+        await env.DB.prepare("UPDATE capsules SET sent = 1 WHERE id = ?").bind(cap.id).run();
+      }
+    }
+
+    const thirtyDaysAgo = now - 30 * 86_400_000;
+    const sevenDaysAgoStr = new Date(now - 7 * 86_400_000).toISOString().slice(0, 10);
+
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM rooms WHERE expire_at < ?").bind(thirtyDaysAgo),
+      env.DB.prepare("DELETE FROM rate_limits WHERE reset_at < ?").bind(now),
+      env.DB.prepare("DELETE FROM email_quota WHERE day < ?").bind(sevenDaysAgoStr),
+      env.DB.prepare("DELETE FROM capsules WHERE sent = 1"),
+    ]);
+  },
+} satisfies ExportedHandler<Env>;
