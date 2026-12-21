@@ -69,16 +69,28 @@
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(payload),
         });
-        const data = await res.json();
+        const raw = await res.text();
+        let data;
+        try {
+          data = JSON.parse(raw);
+        } catch {
+          throw new Error(`接口返回异常 (HTTP ${res.status})，请检查 D1 与 Worker 日志`);
+        }
         if (!res.ok) throw new Error(data.error || '创建失败');
+
+        // 记住管理员密钥，方便同一设备进入后免密提前封存
+        localStorage.setItem(`zy58_admin_${data.slug}`, data.adminToken);
+        const sep = data.roomUrl.includes('?') ? '&' : '?';
+        const enterUrl = `${data.roomUrl}${sep}admin=${encodeURIComponent(data.adminToken)}`;
 
         result.style.display = 'block';
         result.innerHTML = `
           <div class="badge">READY</div>
           <h2 style="margin:10px 0 6px;">专属空间已开启！</h2>
-          <p class="muted">管理员提前封存密钥：<b>${data.adminToken}</b>（请复制留存）</p>
-          <a class="btn" href="${data.roomUrl}">进入 ${data.slug}.58zy.vip →</a>
+          <p class="muted">管理员密钥：<b>${data.adminToken}</b>（已在当前设备自动保存）</p>
+          <a class="btn" href="${enterUrl}">进入 ${data.slug}.58zy.vip →</a>
         `;
+        result.scrollIntoView({ behavior: 'smooth' });
       } catch (err) {
         alert(err.message);
       } finally {
