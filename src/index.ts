@@ -5,6 +5,16 @@ export { GhostRoom };
 
 const RESERVED_SLUGS = new Set(["www", "mail", "api", "admin", "app", "cdn", "static"]);
 const VALID_THEMES = new Set(["film", "forest", "y2k", "midnight"]);
+const VALID_SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$/;
+
+function escapeHtml(str: string): string {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
 
 function resolveRoomSlug(request: Request, rootDomain: string): string | null {
   const url = new URL(request.url);
@@ -54,7 +64,6 @@ async function ensureCapsulesTable(db: D1Database) {
     .run();
 }
 
-// 使用 Cloudflare Workers AI 生成个性化空间编排（含容错降级）
 async function generateVibeConfig(env: Env, prompt: string) {
   const systemPrompt = `你是一个极具审美和幽默感的聚会策划师。用户会给你一段聚会/旅行描述，请你输出严格合法的 JSON（不要输出其他文字），字段如下：
 {
@@ -95,7 +104,9 @@ async function generateVibeConfig(env: Env, prompt: string) {
 
         return {
           title: (parsed.title || "58小时限定聚会").slice(0, 24),
-          slug: cleanSlug.length >= 2 ? cleanSlug : `vibe-${Math.floor(100 + Math.random() * 899)}`,
+          slug: VALID_SLUG_RE.test(cleanSlug)
+            ? cleanSlug
+            : `vibe-${Math.floor(100 + Math.random() * 899)}`,
           theme: VALID_THEMES.has(parsed.theme) ? parsed.theme : "film",
           welcomeNote: (parsed.welcomeNote || "欢迎来到这场短暂却闪耀的限时相聚。").slice(0, 120),
           voteTopic: (parsed.voteTopic || "今晚的重头戏选什么？").slice(0, 35),
@@ -109,7 +120,6 @@ async function generateVibeConfig(env: Env, prompt: string) {
     }
   }
 
-  // 智能本地兜底（确保哪怕超出当日 10k Neurons 也能优雅生成）
   const isNight = /酒|bar|夜|派对|蹦|电音|微醺/.test(prompt);
   const isNature = /山|露营|海|徒步|滑雪|森/.test(prompt);
   const isParty = /生日|婚礼|毕业|聚会|吃/.test(prompt);
@@ -154,7 +164,7 @@ export default {
           return new Response(
             `<!doctype html><meta charset="utf-8"><body style="font-family:sans-serif;text-align:center;padding:60px;background:#F7F4EF;color:#1A1917;">
               <h1>🍃 这个 58 小时空间不存在或已消散</h1>
-              <p><a href="https://${env.ROOT_DOMAIN}" style="color:#D95D39;">回到 ${env.ROOT_DOMAIN} 创建一个新的 →</a></p>
+              <p><a href="https://${escapeHtml(env.ROOT_DOMAIN)}" style="color:#D95D39;">回到 ${escapeHtml(env.ROOT_DOMAIN)} 创建一个新的 →</a></p>
             </body>`,
             { status: 404, headers: { "content-type": "text/html; charset=utf-8" } }
           );
@@ -171,7 +181,6 @@ export default {
           if (refreshed) roomRecord = refreshed;
         }
 
-        // 时光胶囊（活跃期和封存后均可投递给未来的自己）
         if (url.pathname === "/api/capsules" && request.method === "POST") {
           const body = (await request.json()) as {
             author?: string;
@@ -227,7 +236,6 @@ export default {
         return env.ASSETS.fetch(new URL("/home.html", request.url));
       }
 
-      // 一句话 AI 生成空间配置
       if (url.pathname === "/api/ai-vibe" && request.method === "POST") {
         const ip = request.headers.get("cf-connecting-ip") || "local";
         const ok = await checkIpRateLimit(env.DB, `ai:${ip}`, 20);
@@ -241,12 +249,12 @@ export default {
         }
 
         const vibe = await generateVibeConfig(env, prompt);
-        // 如果随机子域名恰好撞库，自动加两位随机尾号避免冲突
         const exists = await env.DB.prepare("SELECT slug FROM rooms WHERE slug = ?")
           .bind(vibe.slug)
           .first();
         if (exists) {
-          vibe.slug = `${vibe.slug.slice(0, 14)}-${Math.floor(10 + Math.random() * 89)}`;
+          const base = vibe.slug.replace(/-+$/, "").slice(0, 14);
+          vibe.slug = `${base}-${Math.floor(10 + Math.random() * 89)}`;
         }
         return Response.json(vibe);
       }
@@ -272,9 +280,9 @@ export default {
         };
 
         const rawSlug = (body.slug || "").trim().toLowerCase();
-        if (!/^[a-z0-9-]{2,24}$/.test(rawSlug) || RESERVED_SLUGS.has(rawSlug)) {
+        if (!VALID_SLUG_RE.test(rawSlug) || RESERVED_SLUGS.has(rawSlug)) {
           return Response.json(
-            { error: "子域名需为 2~24 位小写字母、数字或短横线，且不能为保留词" },
+            { error: "子域名需为 2~24 位小写字母、数字或中间短横线，且不能以短横线开头结尾" },
             { status: 400 }
           );
         }
@@ -299,7 +307,6 @@ export default {
         const now = Date.now();
         const durationMs = Math.round(hours * 3600 * 1000);
         const expireAt = now + durationMs;
-        // 暗房模式：在最后 25% 时间（最多 2 小时）统一开灯显影
         const revealAt = darkroom
           ? expireAt - Math.min(2 * 3600_000, Math.round(durationMs * 0.25))
           : 0;
@@ -345,9 +352,9 @@ export default {
             subject: `🗝️ 你的 58 小时空间「${title}」已激活`,
             html: `
               <div style="font-family:sans-serif;max-width:520px;margin:0 auto;background:#F7F4EF;padding:24px;border-radius:14px;color:#1A1917;">
-                <h2 style="margin-top:0;">✨「${title}」已上线</h2>
-                <p>专属访问地址：<br><a href="${roomUrl}" style="color:#D95D39;font-weight:bold;">${roomUrl}</a></p>
-                <p>管理员密钥（请妥善保存）：<code style="background:#fff;padding:4px 8px;border-radius:6px;">${adminToken}</code></p>
+                <h2 style="margin-top:0;">✨「${escapeHtml(title)}」已上线</h2>
+                <p>专属访问地址：<br><a href="${escapeHtml(roomUrl)}" style="color:#D95D39;font-weight:bold;">${escapeHtml(roomUrl)}</a></p>
+                <p>管理员密钥（请妥善保存）：<code style="background:#fff;padding:4px 8px;border-radius:6px;">${escapeHtml(adminToken)}</code></p>
                 <p style="font-size:13px;color:#666;">倒计时结束后，应用将自动销毁并把《数字纪念报》寄送到参与者的邮箱。</p>
               </div>
             `,
@@ -371,7 +378,6 @@ export default {
     }
   },
 
-  // 每天定时唤醒：寄出到期的时光胶囊邮件
   async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
     await ensureCapsulesTable(env.DB);
     const due = await env.DB.prepare(
@@ -394,12 +400,12 @@ export default {
         html: `
           <div style="font-family:sans-serif;max-width:520px;margin:0 auto;background:#F7F4EF;padding:28px;border-radius:16px;color:#1A1917;">
             <div style="font-size:11px;letter-spacing:2px;color:#D95D39;font-weight:700;">58ZY.VIP · TIME CAPSULE</div>
-            <h2 style="margin:8px 0 12px;">还记得那场「${cap.room_title}」吗？</h2>
-            <p style="color:#666;font-size:13px;">这是 <b>${cap.author}</b> 当时封印寄给未来的悄悄话：</p>
+            <h2 style="margin:8px 0 12px;">还记得那场「${escapeHtml(cap.room_title)}」吗？</h2>
+            <p style="color:#666;font-size:13px;">这是 <b>${escapeHtml(cap.author)}</b> 当时封印寄给未来的悄悄话：</p>
             <blockquote style="background:#fff;margin:16px 0;padding:18px;border-left:4px solid #D95D39;border-radius:8px;font-size:16px;line-height:1.7;">
-              ${cap.message}
+              ${escapeHtml(cap.message)}
             </blockquote>
-            <a href="https://${cap.room_slug}.${env.ROOT_DOMAIN}" style="display:inline-block;background:#1A1917;color:#fff;text-decoration:none;padding:10px 20px;border-radius:999px;font-size:14px;">重温那本纪念杂志 →</a>
+            <a href="https://${escapeHtml(cap.room_slug)}.${escapeHtml(env.ROOT_DOMAIN)}" style="display:inline-block;background:#1A1917;color:#fff;text-decoration:none;padding:10px 20px;border-radius:999px;font-size:14px;">重温那本纪念杂志 →</a>
           </div>
         `,
       });
