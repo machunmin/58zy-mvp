@@ -16,7 +16,7 @@ interface RoomMeta {
   title: string;
   theme: string;
   expireAt: number;
-  revealAt: number; // 暗房显影时间戳（0 表示即时可见）
+  revealAt: number;
   darkroom: boolean;
   adminToken: string;
   roomUrl: string;
@@ -76,22 +76,29 @@ export class GhostRoom extends DurableObject<Env> {
 
   private buildState() {
     const meta = this.getMeta();
-    const rawMoments = this.ctx.storage.sql
+    // 账单全量读取（防止聊天记录过多把早期账单挤出 LIMIT 80）
+    const expenseRows = this.ctx.storage.sql
       .exec<MomentRow>(
-        "SELECT id, author, kind, content, amount_cents, created_at FROM moments ORDER BY id DESC LIMIT 80"
+        "SELECT id, author, kind, content, amount_cents, created_at FROM moments WHERE kind = 'expense' ORDER BY id DESC"
+      )
+      .toArray();
+    const feedRows = this.ctx.storage.sql
+      .exec<MomentRow>(
+        "SELECT id, author, kind, content, amount_cents, created_at FROM moments WHERE kind != 'expense' ORDER BY id DESC LIMIT 80"
       )
       .toArray();
 
     const now = Date.now();
     const isLocked = Boolean(meta?.darkroom && meta.revealAt > now);
 
-    // 暗房未显影期间，服务端绝对不下发照片原图，只下发“暗房底片占位”
-    const moments = rawMoments.map((m) => {
-      if (m.kind === "photo" && isLocked) {
-        return { ...m, content: "", locked: true };
-      }
-      return { ...m, locked: false };
-    });
+    const moments = [...feedRows, ...expenseRows]
+      .sort((a, b) => b.id - a.id)
+      .map((m) => {
+        if (m.kind === "photo" && isLocked) {
+          return { ...m, content: "", locked: true };
+        }
+        return { ...m, locked: false };
+      });
 
     const vote =
       this.ctx.storage.sql
@@ -272,7 +279,6 @@ export class GhostRoom extends DurableObject<Env> {
       return Response.json(state);
     }
 
-    // 管理员提前开灯显影所有暗房胶片
     if (url.pathname === "/api/reveal-now" && request.method === "POST") {
       const body = (await request.json()) as { token?: string };
       const meta = this.getMeta();
@@ -381,7 +387,7 @@ export class GhostRoom extends DurableObject<Env> {
         paidByPerson[e.author] = (paidByPerson[e.author] || 0) + e.amount_cents;
       }
 
-      const notes = allMoments.filter((m) => m.kind === "note").slice(0, 30);
+      const notes = allMoments.filter((m) => m.kind === "note").slice(0, 35);
       let photos = allMoments.filter((m) => m.kind === "photo").slice(0, 8);
 
       const buildZine = (photoList: MomentRow[]) => ({
@@ -446,7 +452,7 @@ export class GhostRoom extends DurableObject<Env> {
               </div>
               ${notesHtml ? `<h3 style="margin:16px 0 8px;">✨ 现场金句摘录</h3><ul style="padding-left:18px;line-height:1.6;">${notesHtml}</ul>` : ""}
               <div style="margin-top:24px;">
-                <a href="${meta.roomUrl}" style="display:inline-block;background:#1A1917;color:#F7F4EF;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:600;">打开《数字纪念杂志》完整版 →</a>
+                <a href="${escapeHtml(meta.roomUrl)}" style="display:inline-block;background:#1A1917;color:#F7F4EF;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:600;">打开《数字纪念杂志》完整版 →</a>
               </div>
               <p style="margin-top:24px;font-size:12px;color:#999;">由 mail.58zy.vip 自动投递 · 用完即走，记忆长存</p>
             </div>
