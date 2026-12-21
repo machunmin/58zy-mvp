@@ -380,10 +380,13 @@ export default {
 
   async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
     await ensureCapsulesTable(env.DB);
+    const now = Date.now();
+
+    // 1. 投递到期的时光胶囊邮件
     const due = await env.DB.prepare(
       "SELECT id, room_slug, room_title, author, email, message FROM capsules WHERE sent = 0 AND send_at <= ? LIMIT 20"
     )
-      .bind(Date.now())
+      .bind(now)
       .all<{
         id: number;
         room_slug: string;
@@ -405,7 +408,7 @@ export default {
             <blockquote style="background:#fff;margin:16px 0;padding:18px;border-left:4px solid #D95D39;border-radius:8px;font-size:16px;line-height:1.7;">
               ${escapeHtml(cap.message)}
             </blockquote>
-            <a href="https://${escapeHtml(cap.room_slug)}.${escapeHtml(env.ROOT_DOMAIN)}" style="display:inline-block;background:#1A1917;color:#fff;text-decoration:none;padding:10px 20px;border-radius:999px;font-size:14px;">重温那本纪念杂志 →</a>
+            <a href="https://${escapeHtml(env.ROOT_DOMAIN)}" style="display:inline-block;background:#1A1917;color:#fff;text-decoration:none;padding:10px 20px;border-radius:999px;font-size:14px;">回到 58zy.vip 开启下一场相聚 →</a>
           </div>
         `,
       });
@@ -413,5 +416,16 @@ export default {
         await env.DB.prepare("UPDATE capsules SET sent = 1 WHERE id = ?").bind(cap.id).run();
       }
     }
+
+    // 2. 每日自动风化大扫除：防止 D1 达到 500MB 单库上限，并自动回收 30 天前的子域名
+    const thirtyDaysAgo = now - 30 * 86_400_000;
+    const sevenDaysAgoStr = new Date(now - 7 * 86_400_000).toISOString().slice(0, 10);
+
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM rooms WHERE expire_at < ?").bind(thirtyDaysAgo),
+      env.DB.prepare("DELETE FROM rate_limits WHERE reset_at < ?").bind(now),
+      env.DB.prepare("DELETE FROM email_quota WHERE day < ?").bind(sevenDaysAgoStr),
+      env.DB.prepare("DELETE FROM capsules WHERE sent = 1"),
+    ]);
   },
 } satisfies ExportedHandler<Env>;
