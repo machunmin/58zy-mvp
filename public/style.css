@@ -103,7 +103,7 @@ input:focus, textarea:focus { border-color: var(--accent); }
 .btn:disabled { opacity: 0.55; cursor: not-allowed; }
 .btn-accent { background: var(--accent); color: #fff; }
 .btn-sm { width: auto; padding: 7px 14px; font-size: 13px; margin-top: 0; }
-.btn-ghost { background: transparent; color: var(--muted); border: 1px solid var(--border); }
+.btn-ghost { background: transparent; color: var(--ink); border: 1px solid var(--border); }
 .timer-box {
   display: flex; justify-content: space-between; align-items: center; gap: 10px;
   background: var(--ink); color: var(--bg); padding: 14px 16px;
@@ -126,7 +126,6 @@ input:focus, textarea:focus { border-color: var(--accent); }
 .del-btn { background: none; border: none; color: var(--muted); font-size: 12px; cursor: pointer; padding: 2px 6px; }
 .del-btn:hover { color: var(--accent); }
 
-/* 实体拍立得相片卡（带胶带与随机倾角） */
 .polaroid {
   position: relative; background: #FFFDF9; color: #1A1917;
   padding: 10px 10px 18px; border: 1px solid #E5DFD5; border-radius: 4px;
@@ -141,14 +140,12 @@ input:focus, textarea:focus { border-color: var(--accent); }
 .polaroid:nth-child(even) { transform: rotate(1deg); }
 .polaroid img { width: 100%; border-radius: 2px; display: block; filter: contrast(1.04) sepia(0.08); }
 
-/* 暗房未显影安全灯底片盒 */
 .darkroom-film {
   background: radial-gradient(circle at center, #3A1212 0%, #190909 100%);
   color: #FCA5A5; border: 1px dashed rgba(248, 113, 113, 0.45);
   border-radius: 10px; padding: 28px 16px; text-align: center; margin-top: 8px;
 }
 
-/* 热敏小票锯齿账单 */
 .receipt {
   background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
   padding: 12px; margin-top: 10px; font-size: 13px;
@@ -177,8 +174,18 @@ input:focus, textarea:focus { border-color: var(--accent); }
   font-size: 13px; z-index: 99; display: none; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
 }
 
+/* 彻底修复打印样式：强制白底黑字 + 取消网格/阴影/旋转防裁剪 */
 @media print {
+  :root, body[data-theme="forest"], body[data-theme="y2k"], body[data-theme="midnight"] {
+    --bg: #FFFFFF !important;
+    --card: #FFFFFF !important;
+    --ink: #111111 !important;
+    --muted: #555555 !important;
+    --border: #DDDDDD !important;
+  }
   .no-print { display: none !important; }
-  body { background: #fff; color: #111; }
-  .card, .polaroid { break-inside: avoid; box-shadow: none; transform: none !important; }
+  body { background: #FFFFFF !important; background-image: none !important; color: #111111 !important; }
+  .wrap { max-width: 100%; padding: 0; }
+  .card, .polaroid, .receipt { break-inside: avoid; box-shadow: none !important; transform: none !important; }
+  .polaroid::before { display: none; }
 }
