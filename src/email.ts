@@ -16,7 +16,6 @@ async function consumeQuota(db: D1Database, count: number): Promise<boolean> {
     .first<{ sent_count: number }>();
 
   const current = row?.sent_count ?? 0;
-  // 留 5 封安全余量，避免触发 Resend 免费版 100/天 硬限制
   if (current + count > 95) return false;
 
   await db
@@ -35,13 +34,13 @@ export async function sendResendEmail(
   payload: { to: string; subject: string; html: string }
 ): Promise<boolean> {
   if (!env.RESEND_API_KEY) {
-    console.log("[Resend Mock - 未配置密钥]", payload.to, payload.subject);
+    console.log("[Resend Mock]", payload.to, payload.subject);
     return false;
   }
 
   const ok = await consumeQuota(env.DB, 1);
   if (!ok) {
-    console.warn("[Resend Quota Guard] 今日接近 100 封免费上限，跳过发信");
+    console.warn("[Resend Quota Guard] 接近每日 100 封限额，跳过发信");
     return false;
   }
 
@@ -70,15 +69,22 @@ export async function sendResendBatch(
   env: EmailEnv,
   emails: Array<{ to: string; subject: string; html: string }>
 ): Promise<void> {
-  if (!emails.length) return;
+  const uniqueMap = new Map<string, { to: string; subject: string; html: string }>();
+  for (const item of emails) {
+    const clean = item.to.trim().toLowerCase();
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean) && !uniqueMap.has(clean)) {
+      uniqueMap.set(clean, { ...item, to: clean });
+    }
+  }
+
+  const list = Array.from(uniqueMap.values()).slice(0, 95);
+  if (!list.length) return;
   if (!env.RESEND_API_KEY) {
-    console.log(`[Resend Batch Mock] 准备发送 ${emails.length} 封回忆报`);
+    console.log(`[Resend Batch Mock] 跳过发送 ${list.length} 封`);
     return;
   }
 
-  // Resend 单次 batch 最多 100 封
-  const batch = emails.slice(0, 95);
-  const ok = await consumeQuota(env.DB, batch.length);
+  const ok = await consumeQuota(env.DB, list.length);
   if (!ok) return;
 
   const res = await fetch("https://api.resend.com/emails/batch", {
@@ -88,7 +94,7 @@ export async function sendResendBatch(
       "Content-Type": "application/json",
     },
     body: JSON.stringify(
-      batch.map((item) => ({
+      list.map((item) => ({
         from: env.MAIL_FROM,
         to: [item.to],
         subject: item.subject,
