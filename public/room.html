@@ -27,7 +27,9 @@
     let state = null;
     let timerInterval = null;
     let shellRendered = false;
-    let splitPeople = 0; // AA 平摊人数（0 表示自动按出钱人数）
+    let isArchivedView = false;
+    let activeWs = null;
+    let splitPeople = 0;
 
     function esc(s) {
       return String(s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
@@ -92,10 +94,14 @@
       return data;
     }
 
-    // ================= 归档后的《数字纪念杂志》 =================
     function renderArchived(zine) {
-      clearInterval(timerInterval);
+      isArchivedView = true;
       shellRendered = false;
+      clearInterval(timerInterval);
+      if (activeWs) {
+        try { activeWs.close(1000, 'archived'); } catch {}
+        activeWs = null;
+      }
       if (!zine) {
         document.getElementById('app').innerHTML = `<div class="card"><h2>此空间已封存消散</h2></div>`;
         return;
@@ -130,7 +136,6 @@
       `;
     }
 
-    // ================= 固定外框（绝不被 WebSocket 打断输入） =================
     function renderShell() {
       const meta = state.meta;
       document.body.dataset.theme = meta.theme || 'film';
@@ -161,7 +166,6 @@
           <div class="tab ${currentTab==='vote'?'active':''}" data-tab="vote" onclick="switchTab('vote')">🗳️ 实时投票</div>
         </div>
 
-        <!-- Tab 1: 现场动态（固定输入框 + 动态列表分离） -->
         <div id="pane-feed" style="display:${currentTab==='feed'?'block':'none'};">
           <div class="card">
             <textarea id="noteInput" rows="2" placeholder="发一句实时吐槽或现场动态..."></textarea>
@@ -175,7 +179,6 @@
           <div class="card" id="feedList"></div>
         </div>
 
-        <!-- Tab 2: AA 记账（固定输入框 + 自动分账计算） -->
         <div id="pane-bill" style="display:${currentTab==='bill'?'block':'none'};">
           <div class="card">
             <div id="billSummary"></div>
@@ -188,7 +191,6 @@
           <div class="card" id="billList"></div>
         </div>
 
-        <!-- Tab 3: 实时投票 -->
         <div id="pane-vote" style="display:${currentTab==='vote'?'block':'none'};">
           <div class="card" id="voteBox"></div>
           <div class="card">
@@ -217,19 +219,30 @@
 
       shellRendered = true;
       clearInterval(timerInterval);
-      timerInterval = setInterval(() => {
+      let sealCheckTicks = 0;
+      timerInterval = setInterval(async () => {
         const el = document.getElementById('countdown');
-        if (el && state?.meta) el.textContent = formatCountdown(state.meta.expireAt);
+        if (!el || !state?.meta || isArchivedView) return;
+        el.textContent = formatCountdown(state.meta.expireAt);
+
+        // 到点归零后每 2 秒向后端确认并触发归档切换
+        if (Date.now() >= state.meta.expireAt && sealCheckTicks < 15) {
+          sealCheckTicks++;
+          if (sealCheckTicks % 2 === 1) {
+            try {
+              const latest = await apiFetch('/api/state');
+              if (latest.status === 'archived') renderArchived(latest.zine);
+            } catch {}
+          }
+        }
       }, 1000);
     }
 
-    // ================= 局部数据刷新（不破坏任何输入焦点） =================
     function updateDynamicViews() {
-      if (!state) return;
+      if (!state || isArchivedView) return;
       const myNick = (localStorage.getItem('zy58_nick') || '旅伴').trim();
       const hasAdmin = Boolean(getAdminToken());
 
-      // 1. 更新动态墙
       const feedMoments = state.moments.filter(m => m.kind !== 'expense');
       document.getElementById('feedList').innerHTML = feedMoments.map(m => `
         <div class="moment">
@@ -244,7 +257,6 @@
         </div>
       `).join('') || '<p class="muted">还没有动态，发第一条吧</p>';
 
-      // 2. 更新 AA 记账与自动均摊结算
       const expenses = state.moments.filter(m => m.kind === 'expense');
       const totalCents = expenses.reduce((s, m) => s + m.amount_cents, 0);
       const paidMap = {};
@@ -289,7 +301,6 @@
         </div>
       `).join('') || '<p class="muted">暂无账单记录</p>';
 
-      // 3. 更新实时投票
       const v = state.vote;
       if (v) {
         const totalV = Math.max(1, v.count_a + v.count_b);
@@ -308,7 +319,6 @@
         `;
       }
 
-      // 4. 更新预约人数
       document.getElementById('subCountText').textContent =
         `已有 ${state.subscriberCount} 位旅伴预约投递（由 mail.58zy.vip 发送）`;
     }
@@ -468,8 +478,10 @@
       updateDynamicViews();
 
       const connectWs = () => {
+        if (isArchivedView) return;
         const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
         const ws = new WebSocket(`${wsProto}//${location.host}${apiUrl('/ws')}`);
+        activeWs = ws;
         ws.onmessage = (ev) => {
           const msg = JSON.parse(ev.data);
           if (msg.type === 'sync') {
@@ -479,7 +491,8 @@
           if (msg.type === 'archived') renderArchived(msg.zine);
         };
         ws.onclose = (ev) => {
-          if (ev.code !== 1000) setTimeout(connectWs, 3000);
+          if (isArchivedView || ev.code === 1000) return;
+          setTimeout(connectWs, 3000);
         };
       };
       connectWs();
