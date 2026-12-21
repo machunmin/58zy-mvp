@@ -73,7 +73,6 @@ export default {
           );
         }
 
-        // 到点立即触发自愈封存（无需额外等待）
         if (roomRecord.status === "active" && Date.now() >= roomRecord.expire_at) {
           const stub = env.ROOM_DO.get(env.ROOM_DO.idFromName(slug));
           await stub.fetch("https://internal/internal/seal-expired", { method: "POST" });
@@ -180,8 +179,9 @@ export default {
           }),
         });
 
+        let emailNotice = "";
         if (creatorEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(creatorEmail)) {
-          await sendResendEmail(env, {
+          const emailRes = await sendResendEmail(env, {
             to: creatorEmail,
             subject: `🗝️ 你的 58 小时空间「${title}」已激活`,
             html: `
@@ -193,9 +193,12 @@ export default {
               </div>
             `,
           });
+          emailNotice = emailRes.ok
+            ? `📧 已向 ${creatorEmail} 发送管理钥匙邮件`
+            : `⚠️ 邮件发送失败（${emailRes.error}）`;
         }
 
-        return Response.json({ ok: true, slug: rawSlug, roomUrl, adminToken, expireAt });
+        return Response.json({ ok: true, slug: rawSlug, roomUrl, adminToken, expireAt, emailNotice });
       }
 
       return env.ASSETS.fetch(request);
