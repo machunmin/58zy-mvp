@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "zy58-ghost-apps",
+  "name": "58zy-mvp",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-20",
   "observability": { "enabled": true },
