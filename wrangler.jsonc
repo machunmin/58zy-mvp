@@ -11,10 +11,9 @@
     "binding": "ASSETS"
   },
 
-  // 主域名用 Custom Domain 自动托管；泛域名用 Route 匹配
+  // 仅占用 go.58zy.vip 这一个固定二级域名，绝不碰其他任何域名
   "routes": [
-    { "pattern": "58zy.vip", "custom_domain": true },
-    { "pattern": "*.58zy.vip/*", "zone_name": "58zy.vip" }
+    { "pattern": "go.58zy.vip", "custom_domain": true }
   ],
 
   "ai": {
@@ -47,7 +46,7 @@
   ],
 
   "vars": {
-    "ROOT_DOMAIN": "58zy.vip",
+    "ROOT_DOMAIN": "go.58zy.vip",
     "MAIL_FROM": "58ZY VIP <memory@mail.58zy.vip>"
   }
 }
