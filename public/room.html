@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>58小时空间 · 58ZY.VIP</title>
+  <title>58小时空间</title>
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
@@ -13,14 +13,16 @@
   <div class="toast" id="toast"></div>
 
   <script>
+    const pathMatch = location.pathname.match(/^\/r\/([a-z0-9-]+)\/?$/i);
     const qs = new URLSearchParams(location.search);
-    const roomParam = qs.get('room');
+    const roomSlug = ((pathMatch ? pathMatch[1] : qs.get('room')) || '').toLowerCase();
     const adminFromUrl = qs.get('admin');
+
     const apiUrl = (path) => {
-      if (!roomParam) return path;
+      if (!roomSlug) return path;
       return path.includes('?')
-        ? `${path}&room=${encodeURIComponent(roomParam)}`
-        : `${path}?room=${encodeURIComponent(roomParam)}`;
+        ? `${path}&room=${encodeURIComponent(roomSlug)}`
+        : `${path}?room=${encodeURIComponent(roomSlug)}`;
     };
 
     let currentTab = 'feed';
@@ -47,12 +49,12 @@
 
     function scrubAdminParam() {
       if (!adminFromUrl) return;
-      const cleanUrl = location.pathname + (roomParam ? `?room=${encodeURIComponent(roomParam)}` : '');
-      history.replaceState(null, '', cleanUrl);
+      const cleanSearch = (!pathMatch && roomSlug) ? `?room=${encodeURIComponent(roomSlug)}` : '';
+      history.replaceState(null, '', location.pathname + cleanSearch);
     }
 
     function getAdminToken() {
-      const slug = state?.meta?.slug;
+      const slug = state?.meta?.slug || roomSlug;
       if (!slug) return '';
       if (adminFromUrl) {
         localStorage.setItem(`zy58_admin_${slug}`, adminFromUrl);
@@ -209,7 +211,7 @@
         let y = 56;
         ctx.fillStyle = palette.accent;
         ctx.font = 'bold 20px ui-monospace, monospace';
-        ctx.fillText('58ZY.VIP · MEMORY ZINE EDITION', PAD, y);
+        ctx.fillText('58ZY · MEMORY ZINE EDITION', PAD, y);
         y += 54;
 
         ctx.fillStyle = palette.ink;
@@ -311,7 +313,7 @@
         ctx.fillStyle = palette.muted;
         ctx.font = '22px ui-monospace, monospace';
         ctx.textAlign = 'center';
-        ctx.fillText(`58ZY.VIP · ${z.slug}.58zy.vip · 用完即走，记忆长存`, W / 2, y + 48);
+        ctx.fillText(`${location.host}/r/${z.slug} · 用完即走，记忆长存`, W / 2, y + 48);
 
         const posterUrl = canvas.toDataURL('image/png');
         const box = document.getElementById('posterResult');
@@ -333,7 +335,7 @@
     function downloadOfflineHtml() {
       if (!archivedZine) return;
       const z = archivedZine;
-      const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>《${esc(z.title)}》58小时纪念刊</title><style>body{font-family:-apple-system,sans-serif;max-width:600px;margin:0 auto;padding:24px;background:#F6F2EA;color:#1A1917;line-height:1.6}.card{background:#fff;padding:16px;border-radius:14px;border:1px solid #E5DFD5;margin:14px 0}.polaroid{background:#fff;padding:10px 10px 18px;border:1px solid #E5DFD5;margin:14px 0}.polaroid img{width:100%;display:block}</style></head><body><p style="color:#D95D39;font-weight:700;font-size:12px;">58ZY.VIP · ARCHIVED ZINE</p><h1>《${esc(z.title)}》</h1><p>封存于 ${new Date(z.archivedAt).toLocaleString()}</p>${z.editorial ? `<div class="card"><b>主编卷首语：</b><br>${esc(z.editorial)}</div>` : ''}<div class="card">瞬间：${z.stats.momentCount} · 拍立得：${z.stats.photoCount} · AA总计：¥${z.stats.totalExpenseYuan}</div>${(z.photos||[]).map(p=>`<div class="polaroid"><img src="${p.content}"><p>${p.caption ? `“${esc(p.caption)}” — ` : '📸 '}${esc(p.author)}</p></div>`).join('')}<div class="card">${(z.notes||[]).map(n=>`<p><b>${esc(n.author)}</b>：${esc(n.content)}</p>`).join('')}</div></body></html>`;
+      const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>《${esc(z.title)}》58小时纪念刊</title><style>body{font-family:-apple-system,sans-serif;max-width:600px;margin:0 auto;padding:24px;background:#F6F2EA;color:#1A1917;line-height:1.6}.card{background:#fff;padding:16px;border-radius:14px;border:1px solid #E5DFD5;margin:14px 0}.polaroid{background:#fff;padding:10px 10px 18px;border:1px solid #E5DFD5;margin:14px 0}.polaroid img{width:100%;display:block}</style></head><body><p style="color:#D95D39;font-weight:700;font-size:12px;">58ZY · ARCHIVED ZINE</p><h1>《${esc(z.title)}》</h1><p>封存于 ${new Date(z.archivedAt).toLocaleString()}</p>${z.editorial ? `<div class="card"><b>主编卷首语：</b><br>${esc(z.editorial)}</div>` : ''}<div class="card">瞬间：${z.stats.momentCount} · 拍立得：${z.stats.photoCount} · AA总计：¥${z.stats.totalExpenseYuan}</div>${(z.photos||[]).map(p=>`<div class="polaroid"><img src="${p.content}"><p>${p.caption ? `“${esc(p.caption)}” — ` : '📸 '}${esc(p.author)}</p></div>`).join('')}<div class="card">${(z.notes||[]).map(n=>`<p><b>${esc(n.author)}</b>：${esc(n.content)}</p>`).join('')}</div></body></html>`;
       const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -454,7 +456,7 @@
           <button class="btn" id="capBtn" onclick="sendCapsule()">📮 封印并寄往未来</button>
         </div>
 
-        <a class="btn btn-ghost no-print" href="https://58zy.vip">回到 58zy.vip 创建下一个限定空间 →</a>
+        <a class="btn btn-ghost no-print" href="/">回到首页创建下一个限定空间 →</a>
       `;
     }
 
@@ -710,7 +712,7 @@
     }
 
     async function shareRoom() {
-      const shareUrl = state.meta.roomUrl;
+      const shareUrl = `${location.origin}/r/${roomSlug}`;
       if (navigator.share) {
         try {
           await navigator.share({ title: state.meta.title, text: '加入我们的 58 小时限定空间！', url: shareUrl });
@@ -772,7 +774,6 @@
       if (!input.files?.[0]) return;
       showToast('📷 Gemini 正在识别小票金额...');
       try {
-        // 小票需清晰文字，用 800px JPEG 临时发送识别（不入库）
         const imgUrl = await compressPhoto(input.files[0], 800, true);
         const res = await apiFetch('/api/ai/receipt', {
           method: 'POST', headers: {'content-type':'application/json'},
