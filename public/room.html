@@ -1,359 +1,934 @@
-import { GhostRoom, Env } from "./room";
-import { sendResendEmail } from "./email";
-import { generateVibe } from "./ai";
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>58小时空间 · 58ZY.VIP</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="wrap" id="app">
+    <p class="muted" style="text-align:center;padding:40px 0;">正在连接专属空间...</p>
+  </div>
+  <div class="toast" id="toast"></div>
 
-export { GhostRoom };
+  <script>
+    const qs = new URLSearchParams(location.search);
+    const roomParam = qs.get('room');
+    const adminFromUrl = qs.get('admin');
+    const apiUrl = (path) => {
+      if (!roomParam) return path;
+      return path.includes('?')
+        ? `${path}&room=${encodeURIComponent(roomParam)}`
+        : `${path}?room=${encodeURIComponent(roomParam)}`;
+    };
 
-const RESERVED_SLUGS = new Set(["www", "mail", "api", "admin", "app", "cdn", "static"]);
-const VALID_THEMES = new Set(["film", "forest", "y2k", "midnight"]);
-const VALID_SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$/;
+    let currentTab = 'feed';
+    let state = null;
+    let archivedZine = null;
+    let timerInterval = null;
+    let shellRendered = false;
+    let isArchivedView = false;
+    let activeWs = null;
+    let splitPeople = 0;
+    let revealedTriggered = false;
 
-function escapeHtml(str: string): string {
-  return String(str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    }
 
-function resolveRoomSlug(request: Request, rootDomain: string): string | null {
-  const url = new URL(request.url);
-  const host = url.hostname.toLowerCase();
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.style.display = 'block';
+      clearTimeout(el._t);
+      el._t = setTimeout(() => { el.style.display = 'none'; }, 2800);
+    }
 
-  if (host.endsWith(`.${rootDomain}`)) {
-    const sub = host.slice(0, -(rootDomain.length + 1));
-    if (sub && sub !== "www") return sub;
-  }
-  const paramSlug = url.searchParams.get("room") || request.headers.get("x-room-slug");
-  return paramSlug ? paramSlug.trim().toLowerCase() : null;
-}
+    function scrubAdminParam() {
+      if (!adminFromUrl) return;
+      const cleanUrl = location.pathname + (roomParam ? `?room=${encodeURIComponent(roomParam)}` : '');
+      history.replaceState(null, '', cleanUrl);
+    }
 
-async function checkIpRateLimit(db: D1Database, key: string, maxPerHour: number): Promise<boolean> {
-  const now = Date.now();
-  const row = await db
-    .prepare("SELECT count, reset_at FROM rate_limits WHERE ip = ?")
-    .bind(key)
-    .first<{ count: number; reset_at: number }>();
-
-  if (!row || now > row.reset_at) {
-    await db
-      .prepare("INSERT OR REPLACE INTO rate_limits (ip, count, reset_at) VALUES (?, 1, ?)")
-      .bind(key, now + 3600_000)
-      .run();
-    return true;
-  }
-  if (row.count >= maxPerHour) return false;
-  await db.prepare("UPDATE rate_limits SET count = count + 1 WHERE ip = ?").bind(key).run();
-  return true;
-}
-
-async function ensureCapsulesTable(db: D1Database) {
-  await db
-    .prepare(
-      `CREATE TABLE IF NOT EXISTS capsules (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        room_slug TEXT NOT NULL,
-        room_title TEXT NOT NULL,
-        author TEXT NOT NULL,
-        email TEXT NOT NULL,
-        message TEXT NOT NULL,
-        send_at INTEGER NOT NULL,
-        sent INTEGER NOT NULL DEFAULT 0
-      )`
-    )
-    .run();
-}
-
-export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
-    try {
-      const url = new URL(request.url);
-      const slug = resolveRoomSlug(request, env.ROOT_DOMAIN);
-
-      if (slug) {
-        let roomRecord = await env.DB.prepare(
-          "SELECT slug, title, status, expire_at, zine_json FROM rooms WHERE slug = ?"
-        )
-          .bind(slug)
-          .first<{
-            slug: string;
-            title: string;
-            status: string;
-            expire_at: number;
-            zine_json: string | null;
-          }>();
-
-        if (!roomRecord) {
-          return new Response(
-            `<!doctype html><meta charset="utf-8"><body style="font-family:sans-serif;text-align:center;padding:60px;background:#F7F4EF;color:#1A1917;">
-              <h1>🍃 这个 58 小时空间不存在或已消散</h1>
-              <p><a href="https://${escapeHtml(env.ROOT_DOMAIN)}" style="color:#D95D39;">回到 ${escapeHtml(env.ROOT_DOMAIN)} 创建一个新的 →</a></p>
-            </body>`,
-            { status: 404, headers: { "content-type": "text/html; charset=utf-8" } }
-          );
-        }
-
-        if (roomRecord.status === "active" && Date.now() >= roomRecord.expire_at) {
-          const stub = env.ROOM_DO.get(env.ROOM_DO.idFromName(slug));
-          await stub.fetch("https://internal/internal/seal-expired", { method: "POST" });
-          const refreshed = await env.DB.prepare(
-            "SELECT slug, title, status, expire_at, zine_json FROM rooms WHERE slug = ?"
-          )
-            .bind(slug)
-            .first<typeof roomRecord>();
-          if (refreshed) roomRecord = refreshed;
-        }
-
-        if (url.pathname === "/api/capsules" && request.method === "POST") {
-          const body = (await request.json()) as {
-            author?: string;
-            email?: string;
-            message?: string;
-            days?: number;
-          };
-          const email = (body.email || "").trim().toLowerCase();
-          const message = (body.message || "").trim().slice(0, 400);
-          const author = (body.author || "旅伴").trim().slice(0, 16) || "旅伴";
-          const days = [7, 30, 365].includes(Number(body.days)) ? Number(body.days) : 365;
-
-          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-            return Response.json({ error: "请输入有效的收件邮箱" }, { status: 400 });
-          }
-          if (!message) {
-            return Response.json({ error: "写下一句想说的话吧" }, { status: 400 });
-          }
-
-          await ensureCapsulesTable(env.DB);
-          const sendAt = Date.now() + days * 86_400_000;
-          await env.DB.prepare(
-            "INSERT INTO capsules (room_slug, room_title, author, email, message, send_at) VALUES (?, ?, ?, ?, ?, ?)"
-          )
-            .bind(slug, roomRecord.title, author, email, message, sendAt)
-            .run();
-
-          return Response.json({ ok: true, days, sendAt });
-        }
-
-        if (url.pathname === "/" && request.method === "GET") {
-          return env.ASSETS.fetch(new URL("/room.html", request.url));
-        }
-
-        if (roomRecord.status === "archived") {
-          if (url.pathname === "/api/state") {
-            return Response.json({
-              status: "archived",
-              zine: roomRecord.zine_json ? JSON.parse(roomRecord.zine_json) : null,
-            });
-          }
-          return Response.json({ error: "该微应用已完成使命并封存" }, { status: 410 });
-        }
-
-        // 限制单个房间内调用 AI 盲盒与识小票频率，保护免费额度
-        if (url.pathname.startsWith("/api/ai/") && request.method === "POST") {
-          const ip = request.headers.get("cf-connecting-ip") || "local";
-          const ok = await checkIpRateLimit(env.DB, `roomai:${ip}`, 30);
-          if (!ok) {
-            return Response.json({ error: "AI 交互太频繁啦，休息一会再试" }, { status: 429 });
-          }
-        }
-
-        const stub = env.ROOM_DO.get(env.ROOM_DO.idFromName(slug));
-        return stub.fetch(request);
+    function getAdminToken() {
+      const slug = state?.meta?.slug;
+      if (!slug) return '';
+      if (adminFromUrl) {
+        localStorage.setItem(`zy58_admin_${slug}`, adminFromUrl);
+        scrubAdminParam();
+        return adminFromUrl;
       }
+      return localStorage.getItem(`zy58_admin_${slug}`) || '';
+    }
 
-      if (url.pathname === "/" && request.method === "GET") {
-        return env.ASSETS.fetch(new URL("/home.html", request.url));
-      }
+    function getNick() {
+      const el = document.getElementById('globalNick');
+      const nick = (el?.value || localStorage.getItem('zy58_nick') || '旅伴').trim();
+      localStorage.setItem('zy58_nick', nick);
+      return nick;
+    }
 
-      if (url.pathname === "/api/ai-vibe" && request.method === "POST") {
-        const ip = request.headers.get("cf-connecting-ip") || "local";
-        const ok = await checkIpRateLimit(env.DB, `ai:${ip}`, 25);
-        if (!ok) {
-          return Response.json({ error: "AI 灵感调用太快啦，请稍后再试" }, { status: 429 });
-        }
-        const body = (await request.json()) as { prompt?: string };
-        const prompt = (body.prompt || "").trim();
-        if (prompt.length < 3) {
-          return Response.json({ error: "多描述几个字，AI 才能捕捉氛围感哦" }, { status: 400 });
-        }
+    function formatCountdown(targetMs) {
+      const diff = Math.max(0, targetMs - Date.now());
+      const h = String(Math.floor(diff / 3600000)).padStart(2, '0');
+      const m = String(Math.floor((diff % 3600000) / 60000)).padStart(2, '0');
+      const s = String(Math.floor((diff % 60000) / 1000)).padStart(2, '0');
+      return `${h}:${m}:${s}`;
+    }
 
-        const vibe = await generateVibe(env, prompt);
-        const exists = await env.DB.prepare("SELECT slug FROM rooms WHERE slug = ?")
-          .bind(vibe.slug)
-          .first();
-        if (exists) {
-          const base = vibe.slug.replace(/-+$/, "").slice(0, 14);
-          vibe.slug = `${base}-${Math.floor(10 + Math.random() * 89)}`;
-        }
-        return Response.json(vibe);
-      }
+    function compressPhoto(file, maxW = 460, forceJpeg = false) {
+      return new Promise((resolve, reject) => {
+        const objUrl = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+          const scale = Math.min(1, maxW / img.width);
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          URL.revokeObjectURL(objUrl);
 
-      if (url.pathname === "/api/rooms" && request.method === "POST") {
-        const ip = request.headers.get("cf-connecting-ip") || "local";
-        const allowed = await checkIpRateLimit(env.DB, ip, 10);
-        if (!allowed) {
-          return Response.json({ error: "创建过于频繁，请 1 小时后再试" }, { status: 429 });
-        }
-
-        const body = (await request.json()) as {
-          slug?: string;
-          title?: string;
-          theme?: string;
-          hours?: number;
-          darkroom?: boolean;
-          welcomeNote?: string;
-          voteTopic?: string;
-          voteOptA?: string;
-          voteOptB?: string;
-          creatorEmail?: string;
+          if (!forceJpeg) {
+            const webpUrl = canvas.toDataURL('image/webp', 0.58);
+            if (webpUrl.startsWith('data:image/webp')) {
+              resolve(webpUrl);
+              return;
+            }
+          }
+          resolve(canvas.toDataURL('image/jpeg', forceJpeg ? 0.72 : 0.60));
         };
-
-        const rawSlug = (body.slug || "").trim().toLowerCase();
-        if (!VALID_SLUG_RE.test(rawSlug) || RESERVED_SLUGS.has(rawSlug)) {
-          return Response.json(
-            { error: "子域名需为 2~24 位小写字母、数字或中间短横线，且不能以短横线开头结尾" },
-            { status: 400 }
-          );
-        }
-
-        const title = (body.title || "周末限定小世界").trim().slice(0, 32);
-        const theme = VALID_THEMES.has(body.theme || "") ? body.theme! : "film";
-        const creatorEmail = (body.creatorEmail || "").trim().toLowerCase();
-        const hours =
-          typeof body.hours === "number" && body.hours > 0 && body.hours <= 168 ? body.hours : 58;
-        const darkroom = Boolean(body.darkroom);
-
-        const existing = await env.DB.prepare("SELECT slug FROM rooms WHERE slug = ?")
-          .bind(rawSlug)
-          .first();
-        if (existing) {
-          return Response.json(
-            { error: `子域名 ${rawSlug}.${env.ROOT_DOMAIN} 已被占用，换一个试试` },
-            { status: 409 }
-          );
-        }
-
-        const now = Date.now();
-        const durationMs = Math.round(hours * 3600 * 1000);
-        const expireAt = now + durationMs;
-        const revealAt = darkroom
-          ? expireAt - Math.min(2 * 3600_000, Math.round(durationMs * 0.25))
-          : 0;
-        const adminToken = crypto.randomUUID().slice(0, 12);
-
-        const isLocal = url.hostname === "localhost" || url.hostname === "127.0.0.1";
-        const roomUrl = isLocal
-          ? `${url.origin}/?room=${rawSlug}`
-          : `https://${rawSlug}.${env.ROOT_DOMAIN}`;
-
-        await env.DB.prepare(
-          `INSERT INTO rooms (slug, title, theme, creator_email, admin_token, status, created_at, expire_at)
-           VALUES (?, ?, ?, ?, ?, 'active', ?, ?)`
-        )
-          .bind(rawSlug, title, theme, creatorEmail || null, adminToken, now, expireAt)
-          .run();
-
-        const stub = env.ROOM_DO.get(env.ROOM_DO.idFromName(rawSlug));
-        await stub.fetch("https://internal/internal/init", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            slug: rawSlug,
-            title,
-            theme,
-            expireAt,
-            revealAt,
-            darkroom,
-            adminToken,
-            roomUrl,
-            creatorEmail: creatorEmail || undefined,
-            welcomeNote: body.welcomeNote,
-            voteTopic: body.voteTopic,
-            voteOptA: body.voteOptA,
-            voteOptB: body.voteOptB,
-          }),
-        });
-
-        let emailNotice = "";
-        if (creatorEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(creatorEmail)) {
-          const emailRes = await sendResendEmail(env, {
-            to: creatorEmail,
-            subject: `🗝️ 你的 58 小时空间「${title}」已激活`,
-            html: `
-              <div style="font-family:sans-serif;max-width:520px;margin:0 auto;background:#F7F4EF;padding:24px;border-radius:14px;color:#1A1917;">
-                <h2 style="margin-top:0;">✨「${escapeHtml(title)}」已上线</h2>
-                <p>专属访问地址：<br><a href="${escapeHtml(roomUrl)}" style="color:#D95D39;font-weight:bold;">${escapeHtml(roomUrl)}</a></p>
-                <p>管理员密钥（请妥善保存）：<code style="background:#fff;padding:4px 8px;border-radius:6px;">${escapeHtml(adminToken)}</code></p>
-                <p style="font-size:13px;color:#666;">倒计时结束后，应用将自动销毁并把《数字纪念报》寄送到参与者的邮箱。</p>
-              </div>
-            `,
-          });
-          emailNotice = emailRes.ok
-            ? `📧 已向 ${creatorEmail} 发送管理钥匙邮件`
-            : `⚠️ 邮件发送失败（${emailRes.error}）`;
-        }
-
-        return Response.json({ ok: true, slug: rawSlug, roomUrl, adminToken, expireAt, emailNotice });
-      }
-
-      return env.ASSETS.fetch(request);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error("[Worker Error]", msg);
-      if (new URL(request.url).pathname.startsWith("/api/")) {
-        return Response.json({ error: `服务端异常: ${msg}` }, { status: 500 });
-      }
-      return new Response(`服务端异常: ${msg}`, { status: 500 });
-    }
-  },
-
-  async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
-    await ensureCapsulesTable(env.DB);
-    const now = Date.now();
-
-    const due = await env.DB.prepare(
-      "SELECT id, room_slug, room_title, author, email, message FROM capsules WHERE sent = 0 AND send_at <= ? LIMIT 20"
-    )
-      .bind(now)
-      .all<{
-        id: number;
-        room_slug: string;
-        room_title: string;
-        author: string;
-        email: string;
-        message: string;
-      }>();
-
-    for (const cap of due.results || []) {
-      const res = await sendResendEmail(env, {
-        to: cap.email,
-        subject: `⏳ 来自「${cap.room_title}」的时光胶囊准时送达`,
-        html: `
-          <div style="font-family:sans-serif;max-width:520px;margin:0 auto;background:#F7F4EF;padding:28px;border-radius:16px;color:#1A1917;">
-            <div style="font-size:11px;letter-spacing:2px;color:#D95D39;font-weight:700;">58ZY.VIP · TIME CAPSULE</div>
-            <h2 style="margin:8px 0 12px;">还记得那场「${escapeHtml(cap.room_title)}」吗？</h2>
-            <p style="color:#666;font-size:13px;">这是 <b>${escapeHtml(cap.author)}</b> 当时封印寄给未来的悄悄话：</p>
-            <blockquote style="background:#fff;margin:16px 0;padding:18px;border-left:4px solid #D95D39;border-radius:8px;font-size:16px;line-height:1.7;">
-              ${escapeHtml(cap.message)}
-            </blockquote>
-            <a href="https://${escapeHtml(env.ROOT_DOMAIN)}" style="display:inline-block;background:#1A1917;color:#fff;text-decoration:none;padding:10px 20px;border-radius:999px;font-size:14px;">回到 58zy.vip 开启下一场相聚 →</a>
-          </div>
-        `,
+        img.onerror = () => {
+          URL.revokeObjectURL(objUrl);
+          reject(new Error('图片读取失败'));
+        };
+        img.src = objUrl;
       });
-      if (res.ok) {
-        await env.DB.prepare("UPDATE capsules SET sent = 1 WHERE id = ?").bind(cap.id).run();
+    }
+
+    async function apiFetch(path, options) {
+      const res = await fetch(apiUrl(path), options);
+      const raw = await res.text();
+      let data;
+      try { data = JSON.parse(raw); } catch { throw new Error('网络或服务端异常'); }
+      if (!res.ok) throw new Error(data.error || '操作失败');
+      return data;
+    }
+
+    function wrapTextLines(ctx, text, maxWidth) {
+      const lines = [];
+      let line = '';
+      for (const ch of String(text)) {
+        if (ch === '\n') { lines.push(line); line = ''; continue; }
+        const test = line + ch;
+        if (ctx.measureText(test).width > maxWidth && line) {
+          lines.push(line);
+          line = ch;
+        } else {
+          line = test;
+        }
+      }
+      if (line) lines.push(line);
+      return lines;
+    }
+
+    function loadImg(src) {
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => resolve(null);
+        img.src = src;
+      });
+    }
+
+    async function generatePoster() {
+      if (!archivedZine) return;
+      const btn = document.getElementById('posterBtn');
+      btn.disabled = true;
+      btn.textContent = '🎨 正在排版绘制高清纪念海报...';
+
+      try {
+        const z = archivedZine;
+        const W = 880;
+        const PAD = 48;
+        const contentW = W - PAD * 2;
+        const isDark = z.theme === 'midnight';
+        const palette = {
+          film: { bg: '#F6F2EA', card: '#FFFFFF', ink: '#1A1917', muted: '#6F6A63', accent: '#D95D39' },
+          forest: { bg: '#EDF2EC', card: '#FAFBF9', ink: '#1A2B22', muted: '#53685B', accent: '#2D6A4F' },
+          y2k: { bg: '#ECEEFF', card: '#FFFFFF', ink: '#131547', muted: '#5E6294', accent: '#5046E5' },
+          midnight: { bg: '#111113', card: '#1B1B1F', ink: '#F4EFE6', muted: '#9A958E', accent: '#F59E0B' },
+        }[z.theme || 'film'];
+
+        const photos = (z.photos || []).slice(0, 4);
+        const loadedPhotos = [];
+        for (const p of photos) {
+          const im = await loadImg(p.content);
+          if (im) loadedPhotos.push({ img: im, author: p.author, caption: p.caption || '' });
+        }
+
+        const tempCanvas = document.createElement('canvas');
+        const tCtx = tempCanvas.getContext('2d');
+        tCtx.font = '24px Georgia, "Songti SC", sans-serif';
+        const editorialLines = z.editorial ? wrapTextLines(tCtx, z.editorial, contentW - 44) : [];
+
+        tCtx.font = '26px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+        const noteEntries = (z.notes || []).slice(0, 10).map(n => ({
+          lines: wrapTextLines(tCtx, `${n.author}：${n.content}`, contentW - 48)
+        }));
+        const paidEntries = Object.entries(z.paidByPerson || {});
+
+        let totalH = 380;
+        if (editorialLines.length) totalH += editorialLines.length * 36 + 54;
+        if (paidEntries.length) totalH += 80 + paidEntries.length * 36;
+        for (const lp of loadedPhotos) {
+          const ph = Math.round((contentW - 60) * (lp.img.height / lp.img.width));
+          totalH += ph + 96;
+        }
+        if (noteEntries.length) {
+          totalH += 80;
+          for (const ne of noteEntries) totalH += ne.lines.length * 38 + 22;
+        }
+        totalH += 130;
+
+        const canvas = document.createElement('canvas');
+        canvas.width = W;
+        canvas.height = totalH;
+        const ctx = canvas.getContext('2d');
+
+        ctx.fillStyle = palette.bg;
+        ctx.fillRect(0, 0, W, totalH);
+        ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.04)';
+        ctx.lineWidth = 1;
+        for (let x = 0; x < W; x += 36) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, totalH); ctx.stroke(); }
+        for (let y = 0; y < totalH; y += 36) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+        let y = 56;
+        ctx.fillStyle = palette.accent;
+        ctx.font = 'bold 20px ui-monospace, monospace';
+        ctx.fillText('58ZY.VIP · MEMORY ZINE EDITION', PAD, y);
+        y += 54;
+
+        ctx.fillStyle = palette.ink;
+        ctx.font = 'bold 46px Georgia, "Songti SC", sans-serif';
+        ctx.fillText(`《${z.title}》`, PAD, y);
+        y += 42;
+
+        ctx.fillStyle = palette.muted;
+        ctx.font = '22px -apple-system, sans-serif';
+        ctx.fillText(`封存于 ${new Date(z.archivedAt).toLocaleString()} · 临时数据已销毁`, PAD, y);
+        y += 34;
+
+        if (editorialLines.length) {
+          const edH = editorialLines.length * 36 + 34;
+          ctx.fillStyle = palette.card;
+          ctx.fillRect(PAD, y, contentW, edH);
+          ctx.fillStyle = palette.accent;
+          ctx.fillRect(PAD, y, 6, edH);
+          ctx.fillStyle = palette.ink;
+          ctx.font = '24px Georgia, "Songti SC", sans-serif';
+          editorialLines.forEach((line, idx) => ctx.fillText(line, PAD + 24, y + 36 + idx * 36));
+          y += edH + 22;
+        }
+
+        ctx.fillStyle = palette.card;
+        ctx.fillRect(PAD, y, contentW, 118);
+        ctx.strokeStyle = palette.accent;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(PAD, y, contentW, 118);
+
+        const cols = [
+          { num: String(z.stats.momentCount), label: '高光瞬间' },
+          { num: String(z.stats.photoCount), label: '拍立得' },
+          { num: `¥${z.stats.totalExpenseYuan}`, label: 'AA总花销' }
+        ];
+        cols.forEach((c, idx) => {
+          const cx = PAD + (contentW / 3) * (idx + 0.5);
+          ctx.textAlign = 'center';
+          ctx.fillStyle = palette.ink;
+          ctx.font = 'bold 36px -apple-system, sans-serif';
+          ctx.fillText(c.num, cx, y + 58);
+          ctx.fillStyle = palette.muted;
+          ctx.font = '20px -apple-system, sans-serif';
+          ctx.fillText(c.label, cx, y + 92);
+        });
+        ctx.textAlign = 'left';
+        y += 148;
+
+        if (paidEntries.length) {
+          const boxH = 56 + paidEntries.length * 36;
+          ctx.fillStyle = palette.card;
+          ctx.fillRect(PAD, y, contentW, boxH);
+          ctx.fillStyle = palette.ink;
+          ctx.font = 'bold 24px -apple-system, sans-serif';
+          ctx.fillText('🧾 AA 垫付明细', PAD + 22, y + 36);
+          ctx.font = '22px ui-monospace, monospace';
+          paidEntries.forEach(([name, cents], i) => {
+            ctx.fillStyle = palette.muted;
+            ctx.fillText(`${name}: ¥${(cents / 100).toFixed(2)}`, PAD + 22, y + 74 + i * 36);
+          });
+          y += boxH + 28;
+        }
+
+        for (const lp of loadedPhotos) {
+          const imgW = contentW - 60;
+          const imgH = Math.round(imgW * (lp.img.height / lp.img.width));
+          ctx.fillStyle = '#FFFDF9';
+          ctx.fillRect(PAD + 14, y, imgW + 32, imgH + 76);
+          ctx.strokeStyle = '#E5DFD5';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(PAD + 14, y, imgW + 32, imgH + 76);
+          ctx.drawImage(lp.img, PAD + 30, y + 16, imgW, imgH);
+          ctx.fillStyle = '#1A1917';
+          ctx.font = '21px Georgia, sans-serif';
+          const cap = lp.caption ? `“${lp.caption}” — ${lp.author}` : `📸 ${lp.author}`;
+          ctx.fillText(cap, PAD + 30, y + imgH + 54);
+          y += imgH + 96;
+        }
+
+        if (noteEntries.length) {
+          ctx.fillStyle = palette.ink;
+          ctx.font = 'bold 28px Georgia, sans-serif';
+          ctx.fillText('✨ 现场金句留声', PAD, y + 26);
+          y += 58;
+          ctx.font = '26px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+          for (const ne of noteEntries) {
+            ctx.fillStyle = palette.ink;
+            for (const line of ne.lines) {
+              ctx.fillText(line, PAD + 14, y);
+              y += 38;
+            }
+            y += 16;
+          }
+        }
+
+        y += 28;
+        ctx.fillStyle = palette.accent;
+        ctx.fillRect(PAD, y, contentW, 2);
+        ctx.fillStyle = palette.muted;
+        ctx.font = '22px ui-monospace, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(`58ZY.VIP · ${z.slug}.58zy.vip · 用完即走，记忆长存`, W / 2, y + 48);
+
+        const posterUrl = canvas.toDataURL('image/png');
+        const box = document.getElementById('posterResult');
+        box.style.display = 'block';
+        box.innerHTML = `
+          <div style="font-weight:700;font-size:14px;margin-bottom:8px;">📱 长按下方图片即可保存到相册（微信支持）</div>
+          <img src="${posterUrl}" style="width:100%;border-radius:12px;border:1px solid var(--border);" />
+          <a class="btn btn-accent" href="${posterUrl}" download="${esc(z.slug)}-58zy-zine.png">💾 下载高清长图 (PNG)</a>
+        `;
+        box.scrollIntoView({ behavior: 'smooth' });
+      } catch (err) {
+        alert('生成海报失败：' + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '🎨 生成纪念海报长图（手机长按保存）';
       }
     }
 
-    const thirtyDaysAgo = now - 30 * 86_400_000;
-    const sevenDaysAgoStr = new Date(now - 7 * 86_400_000).toISOString().slice(0, 10);
+    function downloadOfflineHtml() {
+      if (!archivedZine) return;
+      const z = archivedZine;
+      const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>《${esc(z.title)}》58小时纪念刊</title><style>body{font-family:-apple-system,sans-serif;max-width:600px;margin:0 auto;padding:24px;background:#F6F2EA;color:#1A1917;line-height:1.6}.card{background:#fff;padding:16px;border-radius:14px;border:1px solid #E5DFD5;margin:14px 0}.polaroid{background:#fff;padding:10px 10px 18px;border:1px solid #E5DFD5;margin:14px 0}.polaroid img{width:100%;display:block}</style></head><body><p style="color:#D95D39;font-weight:700;font-size:12px;">58ZY.VIP · ARCHIVED ZINE</p><h1>《${esc(z.title)}》</h1><p>封存于 ${new Date(z.archivedAt).toLocaleString()}</p>${z.editorial ? `<div class="card"><b>主编卷首语：</b><br>${esc(z.editorial)}</div>` : ''}<div class="card">瞬间：${z.stats.momentCount} · 拍立得：${z.stats.photoCount} · AA总计：¥${z.stats.totalExpenseYuan}</div>${(z.photos||[]).map(p=>`<div class="polaroid"><img src="${p.content}"><p>${p.caption ? `“${esc(p.caption)}” — ` : '📸 '}${esc(p.author)}</p></div>`).join('')}<div class="card">${(z.notes||[]).map(n=>`<p><b>${esc(n.author)}</b>：${esc(n.content)}</p>`).join('')}</div></body></html>`;
+      const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${z.slug}-纪念杂志.html`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    }
 
-    await env.DB.batch([
-      env.DB.prepare("DELETE FROM rooms WHERE expire_at < ?").bind(thirtyDaysAgo),
-      env.DB.prepare("DELETE FROM rate_limits WHERE reset_at < ?").bind(now),
-      env.DB.prepare("DELETE FROM email_quota WHERE day < ?").bind(sevenDaysAgoStr),
-      env.DB.prepare("DELETE FROM capsules WHERE sent = 1"),
-    ]);
-  },
-} satisfies ExportedHandler<Env>;
+    function tryPrint() {
+      const ua = navigator.userAgent;
+      if (/MicroMessenger|QQ\/|Weibo|XiaoHongShu/i.test(ua)) {
+        showToast('微信/App内不支持直接打印，请点上方「生成纪念海报长图」长按保存！');
+        return;
+      }
+      if (typeof window.print !== 'function') {
+        showToast('当前浏览器不支持打印，请使用「生成纪念海报长图」保存');
+        return;
+      }
+      window.print();
+    }
+
+    function renderArchived(zine) {
+      isArchivedView = true;
+      shellRendered = false;
+      archivedZine = zine;
+      clearInterval(timerInterval);
+      if (activeWs) {
+        try { activeWs.close(1000, 'archived'); } catch {}
+        activeWs = null;
+      }
+      if (!zine) {
+        document.getElementById('app').innerHTML = `<div class="card"><h2>此空间已封存消散</h2></div>`;
+        return;
+      }
+      document.body.dataset.theme = zine.theme || 'film';
+
+      const paidEntries = Object.entries(zine.paidByPerson || {});
+      const totalCents = paidEntries.reduce((s, [, c]) => s + c, 0);
+      const perCents = paidEntries.length ? Math.round(totalCents / paidEntries.length) : 0;
+      const paidList = paidEntries.map(([name, cents]) => {
+        const diff = cents - perCents;
+        const badge = diff >= 0
+          ? `<span style="color:#2D6A4F;">收回 ¥${(diff/100).toFixed(2)}</span>`
+          : `<span style="color:#D95D39;">补交 ¥${(-diff/100).toFixed(2)}</span>`;
+        return `<div class="row" style="justify-content:space-between;padding:4px 0;"><span>${esc(name)}（垫 ¥${(cents/100).toFixed(2)}）</span><b>${badge}</b></div>`;
+      }).join('');
+
+      const awardsHtml = (zine.awards || []).map(a => `
+        <div class="moment">
+          <div class="row" style="justify-content:space-between;">
+            <b>${esc(a.badge)}</b>
+            <span class="badge">${esc(a.winner)}</span>
+          </div>
+          <div class="muted" style="margin-top:4px;">${esc(a.reason)}</div>
+        </div>
+      `).join('');
+
+      document.getElementById('app').innerHTML = `
+        <div class="row" style="justify-content:space-between;">
+          <span class="badge">58ZY ZINE · 记忆特刊</span>
+          <span class="muted mono">${new Date(zine.archivedAt).toLocaleDateString()}</span>
+        </div>
+        <h1 class="serif">《${esc(zine.title)}》</h1>
+        <p class="sub">该 58 小时微应用已完成使命并销毁临时数据；本特刊将在云端保留 <b>30 天</b>后彻底风化清除，请及时生成长图或下载离线版保存。</p>
+
+        ${zine.editorial ? `
+          <div class="card ai-box">
+            <div style="font-size:12px;font-weight:700;color:var(--accent);margin-bottom:6px;">✍️ 主编卷首语</div>
+            <div class="serif" style="font-size:16px;line-height:1.75;">${esc(zine.editorial)}</div>
+          </div>
+        ` : ''}
+
+        ${awardsHtml ? `
+          <div class="card">
+            <div style="font-weight:700;margin-bottom:4px;">🏅 本场趣味人物颁奖台</div>
+            ${awardsHtml}
+          </div>
+        ` : ''}
+
+        <div class="card row" style="justify-content:space-around;text-align:center;">
+          <div><div style="font-size:22px;font-weight:700;">${zine.stats.momentCount}</div><div class="muted">高光瞬间</div></div>
+          <div><div style="font-size:22px;font-weight:700;">${zine.stats.photoCount}</div><div class="muted">拍立得</div></div>
+          <div><div style="font-size:22px;font-weight:700;">¥${zine.stats.totalExpenseYuan}</div><div class="muted">AA总花销</div></div>
+        </div>
+
+        ${paidList ? `<div class="card"><div style="font-weight:700;margin-bottom:6px;">🧾 账单热敏收据（按 ${paidEntries.length} 位出资人均摊 ¥${(perCents/100).toFixed(2)}）</div><div class="receipt" style="margin-top:0;">${paidList}</div></div>` : ''}
+
+        ${(zine.photos || []).map(p => `<div class="polaroid"><img src="${p.content}"><div class="muted serif" style="margin-top:8px;">${p.caption ? `“${esc(p.caption)}” · ` : '📸 '}${esc(p.author)}</div></div>`).join('')}
+
+        <div class="card" style="margin-top:16px;">
+          <h3 class="serif" style="margin-top:0;">✨ 旅途留声</h3>
+          ${(zine.notes || []).map(n => `<div class="moment"><div class="moment-meta"><span><b>${esc(n.author)}</b></span></div><div>${esc(n.content)}</div></div>`).join('') || '<p class="muted">暂无文字记录</p>'}
+        </div>
+
+        <div class="card no-print">
+          <div style="font-weight:700;font-size:15px;">📦 保存这份 58 小时回忆</div>
+          <button class="btn btn-accent" id="posterBtn" onclick="generatePoster()">🎨 生成纪念海报长图（手机长按保存）</button>
+          <div id="posterResult" style="display:none;margin-top:14px;"></div>
+          <div class="row" style="margin-top:10px;">
+            <button class="btn btn-ghost" style="margin-top:0;font-size:13px;" onclick="downloadOfflineHtml()">📄 下载离线网页</button>
+            <button class="btn btn-ghost" style="margin-top:0;font-size:13px;" onclick="tryPrint()">🖨️ 电脑打印 / PDF</button>
+          </div>
+        </div>
+
+        <div class="card ai-box no-print">
+          <div style="font-weight:700;font-size:15px;">⏳ 写一张寄给未来的时光胶囊</div>
+          <p class="muted" style="margin:4px 0 10px;">趁记忆还热，给未来的自己或朋友们封存一句话，到期由 mail.58zy.vip 准时寄出。</p>
+          <textarea id="capMsg" rows="2" placeholder="一年后的今天，希望你们还像那天一样开心..."></textarea>
+          <div class="row" style="margin-top:8px;">
+            <input id="capEmail" type="email" placeholder="收件邮箱" style="flex:2;" />
+            <select id="capDays" style="flex:1;">
+              <option value="365">1 年后</option>
+              <option value="30">30 天后</option>
+              <option value="7">7 天后</option>
+            </select>
+          </div>
+          <button class="btn" id="capBtn" onclick="sendCapsule()">📮 封印并寄往未来</button>
+        </div>
+
+        <a class="btn btn-ghost no-print" href="https://58zy.vip">回到 58zy.vip 创建下一个限定空间 →</a>
+      `;
+    }
+
+    function renderShell() {
+      const meta = state.meta;
+      document.body.dataset.theme = meta.theme || 'film';
+      getAdminToken();
+
+      document.getElementById('app').innerHTML = `
+        <div class="timer-box">
+          <div>
+            <div style="font-size:11px;opacity:.75;display:flex;align-items:center;gap:6px;">
+              <span class="live-dot"></span> 距离自毁封存还剩
+            </div>
+            <div class="timer-num" id="countdown">${formatCountdown(meta.expireAt)}</div>
+          </div>
+          <div style="text-align:right;">
+            <div style="font-size:14px;font-weight:700;">${esc(meta.title)}</div>
+            <button class="btn btn-sm" style="background:rgba(255,255,255,0.16);color:#fff;margin-top:4px;font-size:11px;padding:4px 10px;" onclick="shareRoom()">🔗 邀请旅伴</button>
+          </div>
+        </div>
+
+        <div id="darkroomBanner"></div>
+
+        <div class="card" style="padding:10px 14px;margin-bottom:12px;">
+          <div class="row">
+            <span class="muted" style="white-space:nowrap;">我的昵称</span>
+            <input id="globalNick" value="${esc(localStorage.getItem('zy58_nick') || '')}" placeholder="输入名字方便记账和互动" style="padding:6px 10px;font-size:14px;" oninput="localStorage.setItem('zy58_nick', this.value); updateDynamicViews();" />
+          </div>
+        </div>
+
+        <div class="tabs">
+          <div class="tab ${currentTab==='feed'?'active':''}" data-tab="feed" onclick="switchTab('feed')">🎞️ 现场动态</div>
+          <div class="tab ${currentTab==='bill'?'active':''}" data-tab="bill" onclick="switchTab('bill')">🧾 AA 记账</div>
+          <div class="tab ${currentTab==='vote'?'active':''}" data-tab="vote" onclick="switchTab('vote')">🗳️ 实时投票</div>
+        </div>
+
+        <div id="pane-feed" style="display:${currentTab==='feed'?'block':'none'};">
+          <div class="card">
+            <textarea id="noteInput" rows="2" placeholder="发一句实时吐槽或现场动态..."></textarea>
+            <div class="row" style="margin-top:10px;flex-wrap:wrap;">
+              <button class="btn btn-sm btn-accent" id="sendNoteBtn" onclick="postNote()">发送动态</button>
+              <label class="btn btn-sm" style="background:#555;color:#fff;margin:0;cursor:pointer;">
+                📸 拍立得 <input type="file" accept="image/*" hidden onchange="uploadPhoto(this)" />
+              </label>
+              <button class="btn btn-sm btn-ghost" id="taskBtn" onclick="drawAiTask()">🎲 AI 搞事盲盒</button>
+            </div>
+          </div>
+          <div class="card" id="feedList"></div>
+        </div>
+
+        <div id="pane-bill" style="display:${currentTab==='bill'?'block':'none'};">
+          <div class="card">
+            <div id="billSummary"></div>
+            <div class="row" style="margin-top:12px;justify-content:space-between;">
+              <span class="muted">快速记一笔</span>
+              <label class="btn btn-sm btn-ghost" id="receiptBtn" style="margin:0;cursor:pointer;">
+                📷 拍小票自动填单 <input type="file" accept="image/*" hidden onchange="scanReceipt(this)" />
+              </label>
+            </div>
+            <input id="expDesc" placeholder="花了什么（如：精酿啤酒 6 瓶）" style="margin-top:8px;" />
+            <div class="row" style="margin-top:8px;">
+              <input id="expAmount" type="number" step="0.01" placeholder="金额(元)" />
+              <button class="btn btn-sm btn-accent" onclick="postExpense()" style="white-space:nowrap;">记一笔</button>
+            </div>
+          </div>
+          <div class="card" id="billList"></div>
+        </div>
+
+        <div id="pane-vote" style="display:${currentTab==='vote'?'block':'none'};">
+          <div class="card" id="voteBox"></div>
+          <div class="card">
+            <div style="font-weight:600;font-size:13px;margin-bottom:6px;">➕ 发起一个新投票</div>
+            <input id="newTopic" placeholder="投票题目（如：明早几点出发？）" />
+            <div class="row" style="margin-top:8px;">
+              <input id="newOptA" placeholder="选项 A" />
+              <input id="newOptB" placeholder="选项 B" />
+            </div>
+            <button class="btn btn-sm" style="margin-top:10px;" onclick="createVote()">发起投票</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="font-weight:600;font-size:14px;">📮 自毁前把《回忆杂志》寄给我</div>
+          <div class="muted" id="subCountText" style="margin:4px 0 8px;"></div>
+          <div class="row">
+            <input id="subEmail" type="email" placeholder="输入邮箱地址" />
+            <button class="btn btn-sm" onclick="subscribeEmail()" style="white-space:nowrap;">预约</button>
+          </div>
+          <div style="margin-top:12px;text-align:right;">
+            <a href="javascript:sealNow()" class="muted" style="font-size:12px;">管理员：立即提前封存演示 →</a>
+          </div>
+        </div>
+      `;
+
+      shellRendered = true;
+      clearInterval(timerInterval);
+      let sealCheckTicks = 0;
+      timerInterval = setInterval(async () => {
+        const el = document.getElementById('countdown');
+        if (!el || !state?.meta || isArchivedView) return;
+        const left = state.meta.expireAt - Date.now();
+        el.textContent = formatCountdown(state.meta.expireAt);
+        el.classList.toggle('timer-urgent', left > 0 && left <= 60_000);
+
+        if (state.meta.darkroom && state.meta.revealAt > 0 && Date.now() >= state.meta.revealAt && !revealedTriggered) {
+          revealedTriggered = true;
+          try {
+            state = await apiFetch('/api/state');
+            updateDynamicViews();
+            showToast('✨ 暗房开灯！全部胶片已同时显影');
+          } catch {}
+        }
+
+        if (Date.now() >= state.meta.expireAt && sealCheckTicks < 15) {
+          sealCheckTicks++;
+          if (sealCheckTicks % 2 === 1) {
+            try {
+              const latest = await apiFetch('/api/state');
+              if (latest.status === 'archived') renderArchived(latest.zine);
+            } catch {}
+          }
+        }
+      }, 1000);
+    }
+
+    function updateDynamicViews() {
+      if (!state || isArchivedView) return;
+      const myNick = (localStorage.getItem('zy58_nick') || '旅伴').trim();
+      const hasAdmin = Boolean(getAdminToken());
+      const isDarkroomLocked = Boolean(state.meta?.darkroom && state.meta.revealAt > Date.now());
+
+      const drEl = document.getElementById('darkroomBanner');
+      if (isDarkroomLocked) {
+        drEl.innerHTML = `
+          <div class="card" style="background:#2A1212;color:#FECACA;border-color:#7F1D1D;padding:12px 14px;">
+            <div class="row" style="justify-content:space-between;">
+              <div style="font-size:13px;">🎞️ <b>暗房延迟显影中</b> · 距离揭晓还剩 <b class="mono">${formatCountdown(state.meta.revealAt)}</b></div>
+              ${hasAdmin ? `<button class="btn btn-sm" style="background:#DC2626;color:#fff;font-size:11px;padding:4px 10px;" onclick="revealNow()">🔦 开灯</button>` : ''}
+            </div>
+          </div>`;
+      } else {
+        drEl.innerHTML = '';
+      }
+
+      const feedMoments = state.moments.filter(m => m.kind !== 'expense');
+      let filmIndex = feedMoments.filter(m => m.kind === 'photo').length;
+      document.getElementById('feedList').innerHTML = feedMoments.map(m => {
+        let bodyHtml = '';
+        if (m.kind === 'photo') {
+          const no = String(filmIndex--).padStart(2, '0');
+          bodyHtml = m.locked
+            ? `<div class="darkroom-film"><div style="font-size:20px;">🎞️</div><div class="mono" style="font-weight:700;margin-top:4px;">FILM #${no} · 暗房显影等待中</div><div style="font-size:12px;opacity:.75;margin-top:2px;">到点后所有人的照片将同时洗出</div></div>`
+            : `<div class="polaroid"><img src="${m.content}" />${m.caption ? `<div class="serif" style="margin-top:8px;font-size:13px;color:#333;">“${esc(m.caption)}”</div>` : ''}</div>`;
+        } else {
+          bodyHtml = `<div>${esc(m.content)}</div>`;
+        }
+
+        return `
+          <div class="moment">
+            <div class="moment-meta">
+              <span><b>${esc(m.author)}</b> · ${new Date(m.created_at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</span>
+              ${(m.author === myNick || hasAdmin) && m.author !== '空间守护灵'
+                ? `<button class="del-btn" onclick="deleteMoment(${m.id})">删除</button>` : ''}
+            </div>
+            ${bodyHtml}
+          </div>
+        `;
+      }).join('') || '<p class="muted">还没有动态，发第一条吧</p>';
+
+      const expenses = state.moments.filter(m => m.kind === 'expense');
+      const totalCents = expenses.reduce((s, m) => s + m.amount_cents, 0);
+      const paidMap = {};
+      expenses.forEach(e => { paidMap[e.author] = (paidMap[e.author] || 0) + e.amount_cents; });
+      const payers = Object.entries(paidMap);
+      const nPeople = splitPeople > 0 ? splitPeople : Math.max(1, payers.length);
+      const perCents = Math.round(totalCents / nPeople);
+
+      const aaDetail = payers.map(([name, cents]) => {
+        const diff = cents - perCents;
+        const badge = diff >= 0
+          ? `<span style="color:#2D6A4F;">应收回 ¥${(diff/100).toFixed(2)}</span>`
+          : `<span style="color:#D95D39;">需补交 ¥${(-diff/100).toFixed(2)}</span>`;
+        return `<div class="row" style="justify-content:space-between;margin-top:4px;"><span>${esc(name)}（垫 ¥${(cents/100).toFixed(2)}）</span><b>${badge}</b></div>`;
+      }).join('');
+
+      document.getElementById('billSummary').innerHTML = `
+        <div class="row" style="justify-content:space-between;">
+          <div>
+            <div class="muted">本场总消费</div>
+            <div style="font-size:26px;font-weight:700;">¥${(totalCents/100).toFixed(2)}</div>
+          </div>
+          <div style="text-align:right;">
+            <div class="muted">按 <b>${nPeople}</b> 人平摊 · 人均</div>
+            <div style="font-size:20px;font-weight:700;color:var(--accent);">¥${(perCents/100).toFixed(2)}</div>
+            <div class="row" style="justify-content:flex-end;margin-top:4px;">
+              <button class="btn btn-sm btn-ghost" style="padding:2px 8px;" onclick="adjustPeople(-1)">-</button>
+              <button class="btn btn-sm btn-ghost" style="padding:2px 8px;" onclick="adjustPeople(1)">+</button>
+            </div>
+          </div>
+        </div>
+        ${payers.length ? `<div class="receipt">${aaDetail}</div>` : ''}
+      `;
+
+      document.getElementById('billList').innerHTML = expenses.map(e => `
+        <div class="moment row" style="justify-content:space-between;">
+          <span><b>${esc(e.author)}</b> · ${esc(e.content)}</span>
+          <span class="row">
+            <b>¥${(e.amount_cents/100).toFixed(2)}</b>
+            ${(e.author === myNick || hasAdmin) ? `<button class="del-btn" onclick="deleteMoment(${e.id})">✕</button>` : ''}
+          </span>
+        </div>
+      `).join('') || '<p class="muted">暂无账单记录</p>';
+
+      const v = state.vote;
+      if (v) {
+        const totalV = Math.max(1, v.count_a + v.count_b);
+        const pctA = Math.round((v.count_a / totalV) * 100);
+        const pctB = Math.round((v.count_b / totalV) * 100);
+        document.getElementById('voteBox').innerHTML = `
+          <h3 style="margin:0 0 10px;">🗳️ ${esc(v.topic)}</h3>
+          <div class="vote-bar" onclick="castVote('a', ${v.id})">
+            <div class="vote-fill" style="width:${pctA}%"></div>
+            <span>${esc(v.opt_a)}</span><b>${v.count_a} 票 (${pctA}%)</b>
+          </div>
+          <div class="vote-bar" onclick="castVote('b', ${v.id})">
+            <div class="vote-fill" style="width:${pctB}%"></div>
+            <span>${esc(v.opt_b)}</span><b>${v.count_b} 票 (${pctB}%)</b>
+          </div>
+        `;
+      }
+
+      document.getElementById('subCountText').textContent =
+        `已有 ${state.subscriberCount} 位旅伴预约投递（由 mail.58zy.vip 发送）`;
+    }
+
+    function switchTab(t) {
+      currentTab = t;
+      ['feed', 'bill', 'vote'].forEach(k => {
+        document.getElementById(`pane-${k}`).style.display = k === t ? 'block' : 'none';
+      });
+      document.querySelectorAll('.tab').forEach(el => {
+        el.classList.toggle('active', el.dataset.tab === t);
+      });
+    }
+
+    function adjustPeople(delta) {
+      const expenses = state?.moments?.filter(m => m.kind === 'expense') || [];
+      const payerCount = new Set(expenses.map(e => e.author)).size;
+      const base = splitPeople > 0 ? splitPeople : Math.max(1, payerCount);
+      splitPeople = Math.max(1, base + delta);
+      updateDynamicViews();
+    }
+
+    async function shareRoom() {
+      const shareUrl = state.meta.roomUrl;
+      if (navigator.share) {
+        try {
+          await navigator.share({ title: state.meta.title, text: '加入我们的 58 小时限定空间！', url: shareUrl });
+          return;
+        } catch {}
+      }
+      await navigator.clipboard.writeText(shareUrl);
+      showToast('邀请链接已复制，快发给群友吧！');
+    }
+
+    async function postNote() {
+      const input = document.getElementById('noteInput');
+      const content = input.value.trim();
+      if (!content) return;
+      const btn = document.getElementById('sendNoteBtn');
+      btn.disabled = true;
+      try {
+        state = await apiFetch('/api/moment', {
+          method: 'POST', headers: {'content-type':'application/json'},
+          body: JSON.stringify({ author: getNick(), kind: 'note', content })
+        });
+        input.value = '';
+        updateDynamicViews();
+      } catch (err) { alert(err.message); }
+      finally { btn.disabled = false; }
+    }
+
+    async function drawAiTask() {
+      const btn = document.getElementById('taskBtn');
+      btn.disabled = true;
+      btn.textContent = '🎲 抽卡中...';
+      try {
+        state = await apiFetch('/api/ai/task', { method: 'POST' });
+        updateDynamicViews();
+        showToast('🎲 新的搞事任务卡已发放！');
+      } catch (err) { alert(err.message); }
+      finally {
+        btn.disabled = false;
+        btn.textContent = '🎲 AI 搞事盲盒';
+      }
+    }
+
+    async function uploadPhoto(input) {
+      if (!input.files?.[0]) return;
+      showToast('胶片冲印 & AI 看图题字中...');
+      try {
+        const dataUrl = await compressPhoto(input.files[0]);
+        state = await apiFetch('/api/moment', {
+          method: 'POST', headers: {'content-type':'application/json'},
+          body: JSON.stringify({ author: getNick(), kind: 'photo', content: dataUrl, aiCaption: true })
+        });
+        updateDynamicViews();
+        showToast(state.meta.darkroom && state.meta.revealAt > Date.now() ? '底片已存入暗房！' : '拍立得已上墙！');
+      } catch (err) { alert(err.message); }
+      finally { input.value = ''; }
+    }
+
+    async function scanReceipt(input) {
+      if (!input.files?.[0]) return;
+      showToast('📷 Gemini 正在识别小票金额...');
+      try {
+        // 小票需清晰文字，用 800px JPEG 临时发送识别（不入库）
+        const imgUrl = await compressPhoto(input.files[0], 800, true);
+        const res = await apiFetch('/api/ai/receipt', {
+          method: 'POST', headers: {'content-type':'application/json'},
+          body: JSON.stringify({ image: imgUrl })
+        });
+        document.getElementById('expDesc').value = res.item;
+        document.getElementById('expAmount').value = res.yuan;
+        showToast(`✨ 识别成功：${res.item} ¥${res.yuan}，确认后点“记一笔”`);
+      } catch (err) { alert(err.message); }
+      finally { input.value = ''; }
+    }
+
+    async function revealNow() {
+      const token = getAdminToken();
+      if (!token) return;
+      try {
+        state = await apiFetch('/api/reveal-now', {
+          method: 'POST', headers: {'content-type':'application/json'},
+          body: JSON.stringify({ token })
+        });
+        updateDynamicViews();
+        showToast('💡 暗房已开灯，全员照片已显影！');
+      } catch (err) { alert(err.message); }
+    }
+
+    async function postExpense() {
+      const descEl = document.getElementById('expDesc');
+      const amtEl = document.getElementById('expAmount');
+      const content = descEl.value.trim();
+      const yuan = parseFloat(amtEl.value);
+      if (!content || isNaN(yuan) || yuan <= 0) return alert('请填写消费内容和有效金额');
+      try {
+        state = await apiFetch('/api/moment', {
+          method: 'POST', headers: {'content-type':'application/json'},
+          body: JSON.stringify({ author: getNick(), kind: 'expense', content, amountCents: Math.round(yuan * 100) })
+        });
+        descEl.value = '';
+        amtEl.value = '';
+        updateDynamicViews();
+        showToast('已记入 AA 账单');
+      } catch (err) { alert(err.message); }
+    }
+
+    async function deleteMoment(id) {
+      if (!confirm('确定删除这条记录吗？')) return;
+      try {
+        state = await apiFetch('/api/moment/delete', {
+          method: 'POST', headers: {'content-type':'application/json'},
+          body: JSON.stringify({ id, author: getNick(), token: getAdminToken() })
+        });
+        updateDynamicViews();
+      } catch (err) { alert(err.message); }
+    }
+
+    async function castVote(choice, voteId) {
+      const key = `zy58_voted_${state.meta.slug}_${voteId}`;
+      if (localStorage.getItem(key)) return showToast('这轮你已经投过票啦');
+      try {
+        state = await apiFetch('/api/vote', {
+          method: 'POST', headers: {'content-type':'application/json'},
+          body: JSON.stringify({ choice })
+        });
+        localStorage.setItem(key, choice);
+        updateDynamicViews();
+        showToast('投票成功！');
+      } catch (err) { alert(err.message); }
+    }
+
+    async function createVote() {
+      const topicEl = document.getElementById('newTopic');
+      const aEl = document.getElementById('newOptA');
+      const bEl = document.getElementById('newOptB');
+      try {
+        state = await apiFetch('/api/vote/new', {
+          method: 'POST', headers: {'content-type':'application/json'},
+          body: JSON.stringify({ topic: topicEl.value, optA: aEl.value, optB: bEl.value })
+        });
+        topicEl.value = ''; aEl.value = ''; bEl.value = '';
+        updateDynamicViews();
+        showToast('新投票已发起！');
+      } catch (err) { alert(err.message); }
+    }
+
+    async function subscribeEmail() {
+      const el = document.getElementById('subEmail');
+      try {
+        await apiFetch('/api/subscribe', {
+          method: 'POST', headers: {'content-type':'application/json'},
+          body: JSON.stringify({ email: el.value.trim() })
+        });
+        el.value = '';
+        showToast('预约成功！封存时将寄送到你的邮箱');
+      } catch (err) { alert(err.message); }
+    }
+
+    async function sealNow() {
+      let token = getAdminToken();
+      if (!token) token = prompt('请输入管理员密钥（adminToken）：') || '';
+      if (!token) return;
+      try {
+        await apiFetch('/api/seal-now', {
+          method: 'POST', headers: {'content-type':'application/json'},
+          body: JSON.stringify({ token })
+        });
+      } catch (err) { alert(err.message); }
+    }
+
+    async function sendCapsule() {
+      const btn = document.getElementById('capBtn');
+      const msgEl = document.getElementById('capMsg');
+      const emailEl = document.getElementById('capEmail');
+      const days = Number(document.getElementById('capDays').value);
+      btn.disabled = true;
+      try {
+        await apiFetch('/api/capsules', {
+          method: 'POST', headers: {'content-type':'application/json'},
+          body: JSON.stringify({ author: getNick(), email: emailEl.value.trim(), message: msgEl.value.trim(), days })
+        });
+        msgEl.value = '';
+        showToast(`⏳ 时光胶囊已封印！将在 ${days} 天后寄往 ${emailEl.value.trim()}`);
+      } catch (err) { alert(err.message); }
+      finally { btn.disabled = false; }
+    }
+
+    async function boot() {
+      const data = await apiFetch('/api/state');
+      if (data.status === 'archived') {
+        renderArchived(data.zine);
+        return;
+      }
+      state = data;
+      renderShell();
+      updateDynamicViews();
+
+      const connectWs = () => {
+        if (isArchivedView) return;
+        const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const ws = new WebSocket(`${wsProto}//${location.host}${apiUrl('/ws')}`);
+        activeWs = ws;
+        ws.onmessage = (ev) => {
+          const msg = JSON.parse(ev.data);
+          if (msg.type === 'sync') {
+            state = msg.data;
+            if (shellRendered) updateDynamicViews();
+          }
+          if (msg.type === 'archived') renderArchived(msg.zine);
+        };
+        ws.onclose = (ev) => {
+          if (isArchivedView || ev.code === 1000) return;
+          setTimeout(connectWs, 3000);
+        };
+      };
+      connectWs();
+    }
+
+    boot();
+  </script>
+</body>
+</html>
