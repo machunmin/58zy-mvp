@@ -25,6 +25,7 @@
 
     let currentTab = 'feed';
     let state = null;
+    let archivedZine = null;
     let timerInterval = null;
     let shellRendered = false;
     let isArchivedView = false;
@@ -41,7 +42,13 @@
       el.textContent = msg;
       el.style.display = 'block';
       clearTimeout(el._t);
-      el._t = setTimeout(() => { el.style.display = 'none'; }, 2400);
+      el._t = setTimeout(() => { el.style.display = 'none'; }, 2800);
+    }
+
+    function scrubAdminParam() {
+      if (!adminFromUrl) return;
+      const cleanUrl = location.pathname + (roomParam ? `?room=${encodeURIComponent(roomParam)}` : '');
+      history.replaceState(null, '', cleanUrl);
     }
 
     function getAdminToken() {
@@ -49,6 +56,7 @@
       if (!slug) return '';
       if (adminFromUrl) {
         localStorage.setItem(`zy58_admin_${slug}`, adminFromUrl);
+        scrubAdminParam();
         return adminFromUrl;
       }
       return localStorage.getItem(`zy58_admin_${slug}`) || '';
@@ -71,6 +79,7 @@
 
     function compressPhoto(file) {
       return new Promise((resolve, reject) => {
+        const objUrl = URL.createObjectURL(file);
         const img = new Image();
         img.onload = () => {
           const maxW = 540;
@@ -78,11 +87,19 @@
           const canvas = document.createElement('canvas');
           canvas.width = img.width * scale;
           canvas.height = img.height * scale;
-          canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+          const ctx = canvas.getContext('2d');
+          // 铺白底，防止透明 PNG 转 JPEG 变黑底
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          URL.revokeObjectURL(objUrl);
           resolve(canvas.toDataURL('image/jpeg', 0.65));
         };
-        img.onerror = () => reject(new Error('图片读取失败'));
-        img.src = URL.createObjectURL(file);
+        img.onerror = () => {
+          URL.revokeObjectURL(objUrl);
+          reject(new Error('图片读取失败'));
+        };
+        img.src = objUrl;
       });
     }
 
@@ -95,9 +112,244 @@
       return data;
     }
 
+    // ================= Canvas 中文自动换行与海报生成（微信/手机通用） =================
+    function wrapTextLines(ctx, text, maxWidth) {
+      const lines = [];
+      let line = '';
+      for (const ch of String(text)) {
+        if (ch === '\n') { lines.push(line); line = ''; continue; }
+        const test = line + ch;
+        if (ctx.measureText(test).width > maxWidth && line) {
+          lines.push(line);
+          line = ch;
+        } else {
+          line = test;
+        }
+      }
+      if (line) lines.push(line);
+      return lines;
+    }
+
+    function loadImg(src) {
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => resolve(null);
+        img.src = src;
+      });
+    }
+
+    async function generatePoster() {
+      if (!archivedZine) return;
+      const btn = document.getElementById('posterBtn');
+      btn.disabled = true;
+      btn.textContent = '🎨 正在排版绘制高清纪念海报...';
+
+      try {
+        const z = archivedZine;
+        const W = 880;
+        const PAD = 48;
+        const contentW = W - PAD * 2;
+        const isDark = z.theme === 'midnight';
+        const palette = {
+          film: { bg: '#F6F2EA', card: '#FFFFFF', ink: '#1A1917', muted: '#6F6A63', accent: '#D95D39' },
+          forest: { bg: '#EDF2EC', card: '#FAFBF9', ink: '#1A2B22', muted: '#53685B', accent: '#2D6A4F' },
+          y2k: { bg: '#ECEEFF', card: '#FFFFFF', ink: '#131547', muted: '#5E6294', accent: '#5046E5' },
+          midnight: { bg: '#111113', card: '#1B1B1F', ink: '#F4EFE6', muted: '#9A958E', accent: '#F59E0B' },
+        }[z.theme || 'film'];
+
+        // 预加载最多 4 张照片计算精准高度
+        const photos = (z.photos || []).slice(0, 4);
+        const loadedPhotos = [];
+        for (const p of photos) {
+          const im = await loadImg(p.content);
+          if (im) loadedPhotos.push({ img: im, author: p.author });
+        }
+
+        const tempCanvas = document.createElement('canvas');
+        const tCtx = tempCanvas.getContext('2d');
+        tCtx.font = '26px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+        const noteEntries = (z.notes || []).slice(0, 10).map(n => ({
+          author: n.author,
+          lines: wrapTextLines(tCtx, `${n.author}：${n.content}`, contentW - 48)
+        }));
+
+        const paidEntries = Object.entries(z.paidByPerson || {});
+
+        // 计算总高度
+        let totalH = 380; // 头部 + 统计卡
+        if (paidEntries.length) totalH += 80 + paidEntries.length * 36;
+        for (const lp of loadedPhotos) {
+          const ph = Math.round((contentW - 60) * (lp.img.height / lp.img.width));
+          totalH += ph + 86;
+        }
+        if (noteEntries.length) {
+          totalH += 80;
+          for (const ne of noteEntries) totalH += ne.lines.length * 38 + 22;
+        }
+        totalH += 130; // 底部印章
+
+        const canvas = document.createElement('canvas');
+        canvas.width = W;
+        canvas.height = totalH;
+        const ctx = canvas.getContext('2d');
+
+        // 1. 纸感背景与网格
+        ctx.fillStyle = palette.bg;
+        ctx.fillRect(0, 0, W, totalH);
+        ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.04)';
+        ctx.lineWidth = 1;
+        for (let x = 0; x < W; x += 36) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, totalH); ctx.stroke(); }
+        for (let y = 0; y < totalH; y += 36) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+        let y = 56;
+        // 2. 刊头
+        ctx.fillStyle = palette.accent;
+        ctx.font = 'bold 20px ui-monospace, monospace';
+        ctx.fillText('58ZY.VIP · MEMORY ZINE EDITION', PAD, y);
+        y += 54;
+
+        ctx.fillStyle = palette.ink;
+        ctx.font = 'bold 46px Georgia, "Songti SC", sans-serif';
+        ctx.fillText(`《${z.title}》`, PAD, y);
+        y += 42;
+
+        ctx.fillStyle = palette.muted;
+        ctx.font = '22px -apple-system, sans-serif';
+        ctx.fillText(`封存于 ${new Date(z.archivedAt).toLocaleString()} · 临时交互数据已物理销毁`, PAD, y);
+        y += 38;
+
+        // 3. 统计卡片
+        ctx.fillStyle = palette.card;
+        ctx.fillRect(PAD, y, contentW, 118);
+        ctx.strokeStyle = palette.accent;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(PAD, y, contentW, 118);
+
+        const cols = [
+          { num: String(z.stats.momentCount), label: '高光瞬间' },
+          { num: String(z.stats.photoCount), label: '拍立得' },
+          { num: `¥${z.stats.totalExpenseYuan}`, label: 'AA总花销' }
+        ];
+        cols.forEach((c, idx) => {
+          const cx = PAD + (contentW / 3) * (idx + 0.5);
+          ctx.textAlign = 'center';
+          ctx.fillStyle = palette.ink;
+          ctx.font = 'bold 36px -apple-system, sans-serif';
+          ctx.fillText(c.num, cx, y + 58);
+          ctx.fillStyle = palette.muted;
+          ctx.font = '20px -apple-system, sans-serif';
+          ctx.fillText(c.label, cx, y + 92);
+        });
+        ctx.textAlign = 'left';
+        y += 148;
+
+        // 4. 账单摘要
+        if (paidEntries.length) {
+          const boxH = 56 + paidEntries.length * 36;
+          ctx.fillStyle = palette.card;
+          ctx.fillRect(PAD, y, contentW, boxH);
+          ctx.fillStyle = palette.ink;
+          ctx.font = 'bold 24px -apple-system, sans-serif';
+          ctx.fillText('🧾 AA 垫付明细', PAD + 22, y + 36);
+          ctx.font = '22px ui-monospace, monospace';
+          paidEntries.forEach(([name, cents], i) => {
+            ctx.fillStyle = palette.muted;
+            ctx.fillText(`${name}: ¥${(cents / 100).toFixed(2)}`, PAD + 22, y + 74 + i * 36);
+          });
+          y += boxH + 28;
+        }
+
+        // 5. 拍立得画册
+        for (const lp of loadedPhotos) {
+          const imgW = contentW - 60;
+          const imgH = Math.round(imgW * (lp.img.height / lp.img.width));
+          ctx.fillStyle = '#FFFDF9';
+          ctx.fillRect(PAD + 14, y, imgW + 32, imgH + 66);
+          ctx.strokeStyle = '#E5DFD5';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(PAD + 14, y, imgW + 32, imgH + 66);
+          ctx.drawImage(lp.img, PAD + 30, y + 16, imgW, imgH);
+          ctx.fillStyle = '#6F6A63';
+          ctx.font = '20px ui-monospace, sans-serif';
+          ctx.fillText(`📸 ${lp.author}`, PAD + 30, y + imgH + 48);
+          y += imgH + 86;
+        }
+
+        // 6. 旅途留声
+        if (noteEntries.length) {
+          ctx.fillStyle = palette.ink;
+          ctx.font = 'bold 28px Georgia, sans-serif';
+          ctx.fillText('✨ 现场金句留声', PAD, y + 26);
+          y += 58;
+          ctx.font = '26px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+          for (const ne of noteEntries) {
+            ctx.fillStyle = palette.ink;
+            for (const line of ne.lines) {
+              ctx.fillText(line, PAD + 14, y);
+              y += 38;
+            }
+            y += 16;
+          }
+        }
+
+        // 7. 底部印章
+        y += 28;
+        ctx.fillStyle = palette.accent;
+        ctx.fillRect(PAD, y, contentW, 2);
+        ctx.fillStyle = palette.muted;
+        ctx.font = '22px ui-monospace, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(`58ZY.VIP · ${z.slug}.58zy.vip · 用完即走，记忆长存`, W / 2, y + 48);
+
+        const posterUrl = canvas.toDataURL('image/png');
+        const box = document.getElementById('posterResult');
+        box.style.display = 'block';
+        box.innerHTML = `
+          <div style="font-weight:700;font-size:14px;margin-bottom:8px;">📱 长按下方图片即可保存到相册（微信支持）</div>
+          <img src="${posterUrl}" style="width:100%;border-radius:12px;border:1px solid var(--border);" />
+          <a class="btn btn-accent" href="${posterUrl}" download="${esc(z.slug)}-58zy-zine.png">💾 下载高清长图 (PNG)</a>
+        `;
+        box.scrollIntoView({ behavior: 'smooth' });
+      } catch (err) {
+        alert('生成海报失败：' + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '🎨 生成纪念海报长图（手机长按保存）';
+      }
+    }
+
+    // 导出可离线打开的单文件 HTML 纪念刊
+    function downloadOfflineHtml() {
+      if (!archivedZine) return;
+      const z = archivedZine;
+      const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>《${esc(z.title)}》58小时纪念刊</title><style>body{font-family:-apple-system,sans-serif;max-width:600px;margin:0 auto;padding:24px;background:#F6F2EA;color:#1A1917;line-height:1.6}.card{background:#fff;padding:16px;border-radius:14px;border:1px solid #E5DFD5;margin:14px 0}.polaroid{background:#fff;padding:10px 10px 18px;border:1px solid #E5DFD5;margin:14px 0}.polaroid img{width:100%;display:block}</style></head><body><p style="color:#D95D39;font-weight:700;font-size:12px;">58ZY.VIP · ARCHIVED ZINE</p><h1>《${esc(z.title)}》</h1><p>封存于 ${new Date(z.archivedAt).toLocaleString()}</p><div class="card">瞬间：${z.stats.momentCount} · 拍立得：${z.stats.photoCount} · AA总计：¥${z.stats.totalExpenseYuan}</div>${(z.photos||[]).map(p=>`<div class="polaroid"><img src="${p.content}"><p>📸 ${esc(p.author)}</p></div>`).join('')}<div class="card">${(z.notes||[]).map(n=>`<p><b>${esc(n.author)}</b>：${esc(n.content)}</p>`).join('')}</div></body></html>`;
+      const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${z.slug}-纪念杂志.html`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    }
+
+    function tryPrint() {
+      const ua = navigator.userAgent;
+      if (/MicroMessenger|QQ\/|Weibo|XiaoHongShu/i.test(ua)) {
+        showToast('微信/App内不支持直接打印，请点上方「生成纪念海报长图」长按保存！');
+        return;
+      }
+      if (typeof window.print !== 'function') {
+        showToast('当前浏览器不支持打印，请使用「生成纪念海报长图」保存');
+        return;
+      }
+      window.print();
+    }
+
     function renderArchived(zine) {
       isArchivedView = true;
       shellRendered = false;
+      archivedZine = zine;
       clearInterval(timerInterval);
       if (activeWs) {
         try { activeWs.close(1000, 'archived'); } catch {}
@@ -108,9 +360,17 @@
         return;
       }
       document.body.dataset.theme = zine.theme || 'film';
-      const paidList = Object.entries(zine.paidByPerson || {})
-        .map(([name, cents]) => `<div class="row" style="justify-content:space-between;padding:4px 0;"><span>${esc(name)}</span><b>垫付 ¥${(cents/100).toFixed(2)}</b></div>`)
-        .join('');
+
+      const paidEntries = Object.entries(zine.paidByPerson || {});
+      const totalCents = paidEntries.reduce((s, [, c]) => s + c, 0);
+      const perCents = paidEntries.length ? Math.round(totalCents / paidEntries.length) : 0;
+      const paidList = paidEntries.map(([name, cents]) => {
+        const diff = cents - perCents;
+        const badge = diff >= 0
+          ? `<span style="color:#2D6A4F;">收回 ¥${(diff/100).toFixed(2)}</span>`
+          : `<span style="color:#D95D39;">补交 ¥${(-diff/100).toFixed(2)}</span>`;
+        return `<div class="row" style="justify-content:space-between;padding:4px 0;"><span>${esc(name)}（垫 ¥${(cents/100).toFixed(2)}）</span><b>${badge}</b></div>`;
+      }).join('');
 
       document.getElementById('app').innerHTML = `
         <div class="row" style="justify-content:space-between;">
@@ -126,13 +386,24 @@
           <div><div style="font-size:22px;font-weight:700;">¥${zine.stats.totalExpenseYuan}</div><div class="muted">AA总花销</div></div>
         </div>
 
-        ${paidList ? `<div class="card"><div style="font-weight:700;margin-bottom:6px;">🧾 账单热敏收据</div><div class="receipt" style="margin-top:0;">${paidList}</div></div>` : ''}
+        ${paidList ? `<div class="card"><div style="font-weight:700;margin-bottom:6px;">🧾 账单热敏收据（按 ${paidEntries.length} 位出资人均摊 ¥${(perCents/100).toFixed(2)}）</div><div class="receipt" style="margin-top:0;">${paidList}</div></div>` : ''}
 
         ${(zine.photos || []).map(p => `<div class="polaroid"><img src="${p.content}"><div class="muted mono" style="margin-top:8px;">📸 ${esc(p.author)}</div></div>`).join('')}
 
         <div class="card" style="margin-top:16px;">
           <h3 class="serif" style="margin-top:0;">✨ 旅途留声</h3>
           ${(zine.notes || []).map(n => `<div class="moment"><div class="moment-meta"><span><b>${esc(n.author)}</b></span></div><div>${esc(n.content)}</div></div>`).join('') || '<p class="muted">暂无文字记录</p>'}
+        </div>
+
+        <!-- 保存特刊三件套 -->
+        <div class="card no-print">
+          <div style="font-weight:700;font-size:15px;">📦 保存这份 58 小时回忆</div>
+          <button class="btn btn-accent" id="posterBtn" onclick="generatePoster()">🎨 生成纪念海报长图（手机长按保存）</button>
+          <div id="posterResult" style="display:none;margin-top:14px;"></div>
+          <div class="row" style="margin-top:10px;">
+            <button class="btn btn-ghost" style="margin-top:0;font-size:13px;" onclick="downloadOfflineHtml()">📄 下载离线网页</button>
+            <button class="btn btn-ghost" style="margin-top:0;font-size:13px;" onclick="tryPrint()">🖨️ 电脑打印 / PDF</button>
+          </div>
         </div>
 
         <!-- 时光胶囊彩蛋 -->
@@ -148,10 +419,9 @@
               <option value="7">7 天后</option>
             </select>
           </div>
-          <button class="btn btn-accent" onclick="sendCapsule()">📮 封印并寄往未来</button>
+          <button class="btn" id="capBtn" onclick="sendCapsule()">📮 封印并寄往未来</button>
         </div>
 
-        <button class="btn no-print" onclick="window.print()">🖨️ 存为 PDF / 打印纪念特刊</button>
         <a class="btn btn-ghost no-print" href="https://58zy.vip">回到 58zy.vip 创建下一个限定空间 →</a>
       `;
     }
@@ -159,7 +429,7 @@
     function renderShell() {
       const meta = state.meta;
       document.body.dataset.theme = meta.theme || 'film';
-      if (adminFromUrl) getAdminToken();
+      getAdminToken();
 
       document.getElementById('app').innerHTML = `
         <div class="timer-box">
@@ -180,7 +450,7 @@
         <div class="card" style="padding:10px 14px;margin-bottom:12px;">
           <div class="row">
             <span class="muted" style="white-space:nowrap;">我的昵称</span>
-            <input id="globalNick" value="${esc(localStorage.getItem('zy58_nick') || '')}" placeholder="输入名字方便记账和互动" style="padding:6px 10px;font-size:14px;" oninput="localStorage.setItem('zy58_nick', this.value)" />
+            <input id="globalNick" value="${esc(localStorage.getItem('zy58_nick') || '')}" placeholder="输入名字方便记账和互动" style="padding:6px 10px;font-size:14px;" oninput="localStorage.setItem('zy58_nick', this.value); updateDynamicViews();" />
           </div>
         </div>
 
@@ -251,7 +521,6 @@
         el.textContent = formatCountdown(state.meta.expireAt);
         el.classList.toggle('timer-urgent', left > 0 && left <= 60_000);
 
-        // 暗房开灯时刻一到，自动刷新洗出全部胶片！
         if (state.meta.darkroom && state.meta.revealAt > 0 && Date.now() >= state.meta.revealAt && !revealedTriggered) {
           revealedTriggered = true;
           try {
@@ -261,7 +530,6 @@
           } catch {}
         }
 
-        // 到点归零后每 2 秒向后端确认并触发归档切换
         if (Date.now() >= state.meta.expireAt && sealCheckTicks < 15) {
           sealCheckTicks++;
           if (sealCheckTicks % 2 === 1) {
@@ -280,13 +548,12 @@
       const hasAdmin = Boolean(getAdminToken());
       const isDarkroomLocked = Boolean(state.meta?.darkroom && state.meta.revealAt > Date.now());
 
-      // 暗房状态条
       const drEl = document.getElementById('darkroomBanner');
       if (isDarkroomLocked) {
         drEl.innerHTML = `
           <div class="card" style="background:#2A1212;color:#FECACA;border-color:#7F1D1D;padding:12px 14px;">
             <div class="row" style="justify-content:space-between;">
-              <div style="font-size:13px;">🎞️ <b>暗房延迟显影中</b> · 距离统一揭晓还剩 <b class="mono">${formatCountdown(state.meta.revealAt)}</b></div>
+              <div style="font-size:13px;">🎞️ <b>暗房延迟显影中</b> · 距离揭晓还剩 <b class="mono">${formatCountdown(state.meta.revealAt)}</b></div>
               ${hasAdmin ? `<button class="btn btn-sm" style="background:#DC2626;color:#fff;font-size:11px;padding:4px 10px;" onclick="revealNow()">🔦 开灯</button>` : ''}
             </div>
           </div>`;
@@ -543,17 +810,20 @@
     }
 
     async function sendCapsule() {
-      const message = document.getElementById('capMsg').value.trim();
-      const email = document.getElementById('capEmail').value.trim();
+      const btn = document.getElementById('capBtn');
+      const msgEl = document.getElementById('capMsg');
+      const emailEl = document.getElementById('capEmail');
       const days = Number(document.getElementById('capDays').value);
+      btn.disabled = true;
       try {
         await apiFetch('/api/capsules', {
           method: 'POST', headers: {'content-type':'application/json'},
-          body: JSON.stringify({ author: getNick(), email, message, days })
+          body: JSON.stringify({ author: getNick(), email: emailEl.value.trim(), message: msgEl.value.trim(), days })
         });
-        document.getElementById('capMsg').value = '';
-        showToast(`⏳ 时光胶囊已封印！将在 ${days} 天后寄往 ${email}`);
+        msgEl.value = '';
+        showToast(`⏳ 时光胶囊已封印！将在 ${days} 天后寄往 ${emailEl.value.trim()}`);
       } catch (err) { alert(err.message); }
+      finally { btn.disabled = false; }
     }
 
     async function boot() {
