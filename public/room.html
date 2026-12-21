@@ -10,17 +10,52 @@
   <div class="wrap" id="app">
     <p class="muted" style="text-align:center;padding:40px 0;">正在连接专属空间...</p>
   </div>
+  <div class="toast" id="toast"></div>
 
   <script>
     const qs = new URLSearchParams(location.search);
     const roomParam = qs.get('room');
-    const apiUrl = (path) => roomParam ? `${path}?room=${encodeURIComponent(roomParam)}` : path;
+    const adminFromUrl = qs.get('admin');
+    const apiUrl = (path) => {
+      if (!roomParam) return path;
+      return path.includes('?')
+        ? `${path}&room=${encodeURIComponent(roomParam)}`
+        : `${path}?room=${encodeURIComponent(roomParam)}`;
+    };
+
     let currentTab = 'feed';
     let state = null;
     let timerInterval = null;
+    let shellRendered = false;
+    let splitPeople = 0; // AA 平摊人数（0 表示自动按出钱人数）
 
     function esc(s) {
       return String(s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.style.display = 'block';
+      clearTimeout(el._t);
+      el._t = setTimeout(() => { el.style.display = 'none'; }, 2400);
+    }
+
+    function getAdminToken() {
+      const slug = state?.meta?.slug;
+      if (!slug) return '';
+      if (adminFromUrl) {
+        localStorage.setItem(`zy58_admin_${slug}`, adminFromUrl);
+        return adminFromUrl;
+      }
+      return localStorage.getItem(`zy58_admin_${slug}`) || '';
+    }
+
+    function getNick() {
+      const el = document.getElementById('globalNick');
+      const nick = (el?.value || localStorage.getItem('zy58_nick') || '旅伴').trim();
+      localStorage.setItem('zy58_nick', nick);
+      return nick;
     }
 
     function formatCountdown(expireAt) {
@@ -31,12 +66,11 @@
       return `${h}:${m}:${s}`;
     }
 
-    // 前端极轻量图片压缩：转成拍立得尺寸 Base64 (<80KB)
     function compressPhoto(file) {
-      return new Promise((resolve) => {
+      return new Promise((resolve, reject) => {
         const img = new Image();
         img.onload = () => {
-          const maxW = 560;
+          const maxW = 540;
           const scale = Math.min(1, maxW / img.width);
           const canvas = document.createElement('canvas');
           canvas.width = img.width * scale;
@@ -44,92 +78,63 @@
           canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
           resolve(canvas.toDataURL('image/jpeg', 0.65));
         };
+        img.onerror = () => reject(new Error('图片读取失败'));
         img.src = URL.createObjectURL(file);
       });
     }
 
+    async function apiFetch(path, options) {
+      const res = await fetch(apiUrl(path), options);
+      const raw = await res.text();
+      let data;
+      try { data = JSON.parse(raw); } catch { throw new Error('网络或服务端异常'); }
+      if (!res.ok) throw new Error(data.error || '操作失败');
+      return data;
+    }
+
+    // ================= 归档后的《数字纪念杂志》 =================
     function renderArchived(zine) {
       clearInterval(timerInterval);
+      shellRendered = false;
       if (!zine) {
         document.getElementById('app').innerHTML = `<div class="card"><h2>此空间已封存消散</h2></div>`;
         return;
       }
       document.body.dataset.theme = zine.theme || 'film';
+      const paidList = Object.entries(zine.paidByPerson || {})
+        .map(([name, cents]) => `<div class="row" style="justify-content:space-between;padding:4px 0;"><span>${esc(name)}</span><b>垫付 ¥${(cents/100).toFixed(2)}</b></div>`)
+        .join('');
+
       document.getElementById('app').innerHTML = `
         <span class="badge">ARCHIVED ZINE · 记忆已封存</span>
         <h1>《${esc(zine.title)}》</h1>
-        <p class="sub">该 58 小时微应用已自动自毁，临时定位与过程消息已彻底清空，以下为永久定格的纪念特刊。</p>
+        <p class="sub">该 58 小时微应用已于 ${new Date(zine.archivedAt).toLocaleString()} 完成使命并销毁临时数据。</p>
+
         <div class="card row" style="justify-content:space-around;text-align:center;">
           <div><div style="font-size:22px;font-weight:700;">${zine.stats.momentCount}</div><div class="muted">高光瞬间</div></div>
-          <div><div style="font-size:22px;font-weight:700;">${zine.stats.photoCount}</div><div class="muted">拍立得照片</div></div>
+          <div><div style="font-size:22px;font-weight:700;">${zine.stats.photoCount}</div><div class="muted">拍立得</div></div>
           <div><div style="font-size:22px;font-weight:700;">¥${zine.stats.totalExpenseYuan}</div><div class="muted">AA总花销</div></div>
         </div>
-        ${zine.photos.map(p => `<div class="polaroid"><img src="${p.content}"><div class="muted" style="margin-top:6px;">📸 ${esc(p.author)}</div></div>`).join('')}
-        <div class="card" style="margin-top:16px;">
+
+        ${paidList ? `<div class="card"><h3 style="margin-top:0;">🧾 账单垫付记录</h3>${paidList}</div>` : ''}
+
+        ${(zine.photos || []).map(p => `<div class="polaroid"><img src="${p.content}"><div class="muted" style="margin-top:6px;">📸 ${esc(p.author)}</div></div>`).join('')}
+
+        <div class="card" style="margin-top:14px;">
           <h3 style="margin-top:0;">✨ 旅途留声</h3>
-          ${zine.notes.map(n => `<div class="moment"><div class="moment-meta">${esc(n.author)}</div><div>${esc(n.content)}</div></div>`).join('') || '<p class="muted">暂无文字记录</p>'}
+          ${(zine.notes || []).map(n => `<div class="moment"><div class="moment-meta"><span>${esc(n.author)}</span></div><div>${esc(n.content)}</div></div>`).join('') || '<p class="muted">暂无文字记录</p>'}
         </div>
-        <a class="btn" href="https://58zy.vip">回到 58zy.vip 创建下一个限定空间 →</a>
+
+        <button class="btn btn-accent no-print" onclick="window.print()">🖨️ 存为 PDF / 打印纪念特刊</button>
+        <a class="btn no-print" href="https://58zy.vip">回到 58zy.vip 创建下一个限定空间 →</a>
       `;
     }
 
-    function renderActive() {
+    // ================= 固定外框（绝不被 WebSocket 打断输入） =================
+    function renderShell() {
       const meta = state.meta;
       document.body.dataset.theme = meta.theme || 'film';
-      const expenses = state.moments.filter(m => m.kind === 'expense');
-      const totalCents = expenses.reduce((s, m) => s + m.amount_cents, 0);
-
-      let tabBody = '';
-      if (currentTab === 'feed') {
-        tabBody = `
-          <div class="card">
-            <div class="row" style="margin-bottom:8px;">
-              <input id="authorInput" placeholder="你的昵称" value="${esc(localStorage.getItem('zy58_nick') || '')}" style="flex:1;" />
-            </div>
-            <textarea id="noteInput" rows="2" placeholder="发一句实时吐槽或现场动态..."></textarea>
-            <div class="row" style="margin-top:10px;">
-              <button class="btn btn-sm btn-accent" onclick="postNote()">发送动态</button>
-              <label class="btn btn-sm" style="background:#555;margin:0;cursor:pointer;">
-                📸 拍立得传图 <input type="file" accept="image/*" hidden onchange="uploadPhoto(this)" />
-              </label>
-            </div>
-          </div>
-          <div class="card">
-            ${state.moments.filter(m => m.kind !== 'expense').map(m => `
-              <div class="moment">
-                <div class="moment-meta">${esc(m.author)} · ${new Date(m.created_at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</div>
-                ${m.kind === 'photo'
-                  ? `<div class="polaroid"><img src="${m.content}" /></div>`
-                  : `<div>${esc(m.content)}</div>`}
-              </div>
-            `).join('') || '<p class="muted">还没有动态，发第一条吧</p>'}
-          </div>
-        `;
-      } else if (currentTab === 'bill') {
-        tabBody = `
-          <div class="card">
-            <div class="muted">当前总消费</div>
-            <div style="font-size:28px;font-weight:700;margin:4px 0 12px;">¥${(totalCents/100).toFixed(2)}</div>
-            <input id="expDesc" placeholder="花了什么（如：精酿啤酒 6 瓶）" />
-            <div class="row" style="margin-top:8px;">
-              <input id="expAmount" type="number" step="0.01" placeholder="金额(元)" />
-              <button class="btn btn-sm btn-accent" onclick="postExpense()" style="white-space:nowrap;">记一笔</button>
-            </div>
-          </div>
-          <div class="card">
-            ${expenses.map(e => `<div class="moment row" style="justify-content:space-between;"><span><b>${esc(e.author)}</b> · ${esc(e.content)}</span><b>¥${(e.amount_cents/100).toFixed(2)}</b></div>`).join('') || '<p class="muted">暂无账单</p>'}
-          </div>
-        `;
-      } else if (currentTab === 'vote' && state.vote) {
-        const v = state.vote;
-        tabBody = `
-          <div class="card">
-            <h3 style="margin-top:0;">🗳️ ${esc(v.topic)}</h3>
-            <div class="vote-bar" onclick="castVote('a')"><span>${esc(v.opt_a)}</span><b>${v.count_a} 票</b></div>
-            <div class="vote-bar" onclick="castVote('b')"><span>${esc(v.opt_b)}</span><b>${v.count_b} 票</b></div>
-          </div>
-        `;
-      }
+      if (adminFromUrl) getAdminToken();
 
       document.getElementById('app').innerHTML = `
         <div class="timer-box">
@@ -139,120 +144,345 @@
           </div>
           <div style="text-align:right;">
             <div style="font-size:14px;font-weight:700;">${esc(meta.title)}</div>
-            <div style="font-size:11px;opacity:.75;">${meta.slug}.58zy.vip</div>
+            <button class="btn btn-sm" style="background:rgba(255,255,255,0.16);margin-top:4px;font-size:11px;padding:4px 10px;" onclick="shareRoom()">🔗 邀请旅伴</button>
+          </div>
+        </div>
+
+        <div class="card" style="padding:10px 14px;margin-bottom:12px;">
+          <div class="row">
+            <span class="muted" style="white-space:nowrap;">我的昵称</span>
+            <input id="globalNick" value="${esc(localStorage.getItem('zy58_nick') || '')}" placeholder="输入名字方便记账和互动" style="padding:6px 10px;font-size:14px;" oninput="localStorage.setItem('zy58_nick', this.value)" />
           </div>
         </div>
 
         <div class="tabs">
-          <div class="tab ${currentTab==='feed'?'active':''}" onclick="switchTab('feed')">🎞️ 现场动态</div>
-          <div class="tab ${currentTab==='bill'?'active':''}" onclick="switchTab('bill')">🧾 AA 记账</div>
-          <div class="tab ${currentTab==='vote'?'active':''}" onclick="switchTab('vote')">🗳️ 实时投票</div>
+          <div class="tab ${currentTab==='feed'?'active':''}" data-tab="feed" onclick="switchTab('feed')">🎞️ 现场动态</div>
+          <div class="tab ${currentTab==='bill'?'active':''}" data-tab="bill" onclick="switchTab('bill')">🧾 AA 记账</div>
+          <div class="tab ${currentTab==='vote'?'active':''}" data-tab="vote" onclick="switchTab('vote')">🗳️ 实时投票</div>
         </div>
 
-        ${tabBody}
+        <!-- Tab 1: 现场动态（固定输入框 + 动态列表分离） -->
+        <div id="pane-feed" style="display:${currentTab==='feed'?'block':'none'};">
+          <div class="card">
+            <textarea id="noteInput" rows="2" placeholder="发一句实时吐槽或现场动态..."></textarea>
+            <div class="row" style="margin-top:10px;">
+              <button class="btn btn-sm btn-accent" id="sendNoteBtn" onclick="postNote()">发送动态</button>
+              <label class="btn btn-sm" style="background:#555;margin:0;cursor:pointer;">
+                📸 拍立得传图 <input type="file" accept="image/*" hidden onchange="uploadPhoto(this)" />
+              </label>
+            </div>
+          </div>
+          <div class="card" id="feedList"></div>
+        </div>
+
+        <!-- Tab 2: AA 记账（固定输入框 + 自动分账计算） -->
+        <div id="pane-bill" style="display:${currentTab==='bill'?'block':'none'};">
+          <div class="card">
+            <div id="billSummary"></div>
+            <input id="expDesc" placeholder="花了什么（如：精酿啤酒 6 瓶）" style="margin-top:12px;" />
+            <div class="row" style="margin-top:8px;">
+              <input id="expAmount" type="number" step="0.01" placeholder="金额(元)" />
+              <button class="btn btn-sm btn-accent" onclick="postExpense()" style="white-space:nowrap;">记一笔</button>
+            </div>
+          </div>
+          <div class="card" id="billList"></div>
+        </div>
+
+        <!-- Tab 3: 实时投票 -->
+        <div id="pane-vote" style="display:${currentTab==='vote'?'block':'none'};">
+          <div class="card" id="voteBox"></div>
+          <div class="card">
+            <div style="font-weight:600;font-size:13px;margin-bottom:6px;">➕ 发起一个新投票</div>
+            <input id="newTopic" placeholder="投票题目（如：明早几点出发？）" />
+            <div class="row" style="margin-top:8px;">
+              <input id="newOptA" placeholder="选项 A" />
+              <input id="newOptB" placeholder="选项 B" />
+            </div>
+            <button class="btn btn-sm" style="margin-top:10px;" onclick="createVote()">发起投票</button>
+          </div>
+        </div>
 
         <div class="card">
           <div style="font-weight:600;font-size:14px;">📮 自毁前把《回忆杂志》寄给我</div>
-          <div class="muted" style="margin:4px 0 8px;">已有 ${state.subscriberCount} 位旅伴预约投递（由 mail.58zy.vip 发送）</div>
+          <div class="muted" id="subCountText" style="margin:4px 0 8px;"></div>
           <div class="row">
             <input id="subEmail" type="email" placeholder="输入邮箱地址" />
             <button class="btn btn-sm" onclick="subscribeEmail()" style="white-space:nowrap;">预约</button>
           </div>
-          <div style="margin-top:14px;text-align:right;">
+          <div style="margin-top:12px;text-align:right;">
             <a href="javascript:sealNow()" class="muted" style="font-size:12px;">管理员：立即提前封存演示 →</a>
           </div>
         </div>
       `;
 
+      shellRendered = true;
       clearInterval(timerInterval);
       timerInterval = setInterval(() => {
         const el = document.getElementById('countdown');
-        if (el) el.textContent = formatCountdown(meta.expireAt);
+        if (el && state?.meta) el.textContent = formatCountdown(state.meta.expireAt);
       }, 1000);
     }
 
-    function switchTab(t) { currentTab = t; renderActive(); }
+    // ================= 局部数据刷新（不破坏任何输入焦点） =================
+    function updateDynamicViews() {
+      if (!state) return;
+      const myNick = (localStorage.getItem('zy58_nick') || '旅伴').trim();
+      const hasAdmin = Boolean(getAdminToken());
 
-    function getNick() {
-      const el = document.getElementById('authorInput');
-      const nick = (el?.value || localStorage.getItem('zy58_nick') || '旅伴').trim();
-      localStorage.setItem('zy58_nick', nick);
-      return nick;
+      // 1. 更新动态墙
+      const feedMoments = state.moments.filter(m => m.kind !== 'expense');
+      document.getElementById('feedList').innerHTML = feedMoments.map(m => `
+        <div class="moment">
+          <div class="moment-meta">
+            <span><b>${esc(m.author)}</b> · ${new Date(m.created_at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</span>
+            ${(m.author === myNick || hasAdmin) && m.author !== '系统守护灵'
+              ? `<button class="del-btn" onclick="deleteMoment(${m.id})">删除</button>` : ''}
+          </div>
+          ${m.kind === 'photo'
+            ? `<div class="polaroid"><img src="${m.content}" /></div>`
+            : `<div>${esc(m.content)}</div>`}
+        </div>
+      `).join('') || '<p class="muted">还没有动态，发第一条吧</p>';
+
+      // 2. 更新 AA 记账与自动均摊结算
+      const expenses = state.moments.filter(m => m.kind === 'expense');
+      const totalCents = expenses.reduce((s, m) => s + m.amount_cents, 0);
+      const paidMap = {};
+      expenses.forEach(e => { paidMap[e.author] = (paidMap[e.author] || 0) + e.amount_cents; });
+      const payers = Object.entries(paidMap);
+      const nPeople = splitPeople > 0 ? splitPeople : Math.max(1, payers.length);
+      const perCents = Math.round(totalCents / nPeople);
+
+      const aaDetail = payers.map(([name, cents]) => {
+        const diff = cents - perCents;
+        const badge = diff >= 0
+          ? `<span style="color:#2D6A4F;">应收回 ¥${(diff/100).toFixed(2)}</span>`
+          : `<span style="color:#D95D39;">需补交 ¥${(-diff/100).toFixed(2)}</span>`;
+        return `<div class="row" style="justify-content:space-between;margin-top:4px;"><span>${esc(name)}（垫 ¥${(cents/100).toFixed(2)}）</span><b>${badge}</b></div>`;
+      }).join('');
+
+      document.getElementById('billSummary').innerHTML = `
+        <div class="row" style="justify-content:space-between;">
+          <div>
+            <div class="muted">本场总消费</div>
+            <div style="font-size:26px;font-weight:700;">¥${(totalCents/100).toFixed(2)}</div>
+          </div>
+          <div style="text-align:right;">
+            <div class="muted">按 <b>${nPeople}</b> 人平摊 · 人均</div>
+            <div style="font-size:20px;font-weight:700;color:var(--accent);">¥${(perCents/100).toFixed(2)}</div>
+            <div class="row" style="justify-content:flex-end;margin-top:4px;">
+              <button class="btn btn-sm btn-ghost" style="padding:2px 8px;" onclick="adjustPeople(-1)">-</button>
+              <button class="btn btn-sm btn-ghost" style="padding:2px 8px;" onclick="adjustPeople(1)">+</button>
+            </div>
+          </div>
+        </div>
+        ${payers.length ? `<div class="aa-box">${aaDetail}</div>` : ''}
+      `;
+
+      document.getElementById('billList').innerHTML = expenses.map(e => `
+        <div class="moment row" style="justify-content:space-between;">
+          <span><b>${esc(e.author)}</b> · ${esc(e.content)}</span>
+          <span class="row">
+            <b>¥${(e.amount_cents/100).toFixed(2)}</b>
+            ${(e.author === myNick || hasAdmin) ? `<button class="del-btn" onclick="deleteMoment(${e.id})">✕</button>` : ''}
+          </span>
+        </div>
+      `).join('') || '<p class="muted">暂无账单记录</p>';
+
+      // 3. 更新实时投票
+      const v = state.vote;
+      if (v) {
+        const totalV = Math.max(1, v.count_a + v.count_b);
+        const pctA = Math.round((v.count_a / totalV) * 100);
+        const pctB = Math.round((v.count_b / totalV) * 100);
+        document.getElementById('voteBox').innerHTML = `
+          <h3 style="margin:0 0 10px;">🗳️ ${esc(v.topic)}</h3>
+          <div class="vote-bar" onclick="castVote('a', ${v.id})">
+            <div class="vote-fill" style="width:${pctA}%"></div>
+            <span>${esc(v.opt_a)}</span><b>${v.count_a} 票 (${pctA}%)</b>
+          </div>
+          <div class="vote-bar" onclick="castVote('b', ${v.id})">
+            <div class="vote-fill" style="width:${pctB}%"></div>
+            <span>${esc(v.opt_b)}</span><b>${v.count_b} 票 (${pctB}%)</b>
+          </div>
+        `;
+      }
+
+      // 4. 更新预约人数
+      document.getElementById('subCountText').textContent =
+        `已有 ${state.subscriberCount} 位旅伴预约投递（由 mail.58zy.vip 发送）`;
+    }
+
+    function switchTab(t) {
+      currentTab = t;
+      ['feed', 'bill', 'vote'].forEach(k => {
+        document.getElementById(`pane-${k}`).style.display = k === t ? 'block' : 'none';
+      });
+      document.querySelectorAll('.tab').forEach(el => {
+        el.classList.toggle('active', el.dataset.tab === t);
+      });
+    }
+
+    function adjustPeople(delta) {
+      const expenses = state?.moments?.filter(m => m.kind === 'expense') || [];
+      const payerCount = new Set(expenses.map(e => e.author)).size;
+      const base = splitPeople > 0 ? splitPeople : Math.max(1, payerCount);
+      splitPeople = Math.max(1, base + delta);
+      updateDynamicViews();
+    }
+
+    async function shareRoom() {
+      const shareUrl = state.meta.roomUrl;
+      if (navigator.share) {
+        try {
+          await navigator.share({ title: state.meta.title, text: '加入我们的 58 小时限定空间！', url: shareUrl });
+          return;
+        } catch {}
+      }
+      await navigator.clipboard.writeText(shareUrl);
+      showToast('邀请链接已复制，快发给群友吧！');
     }
 
     async function postNote() {
-      const content = document.getElementById('noteInput').value.trim();
+      const input = document.getElementById('noteInput');
+      const content = input.value.trim();
       if (!content) return;
-      await fetch(apiUrl('/api/moment'), {
-        method: 'POST', headers: {'content-type':'application/json'},
-        body: JSON.stringify({ author: getNick(), kind: 'note', content })
-      });
+      const btn = document.getElementById('sendNoteBtn');
+      btn.disabled = true;
+      try {
+        state = await apiFetch('/api/moment', {
+          method: 'POST', headers: {'content-type':'application/json'},
+          body: JSON.stringify({ author: getNick(), kind: 'note', content })
+        });
+        input.value = '';
+        updateDynamicViews();
+      } catch (err) { alert(err.message); }
+      finally { btn.disabled = false; }
     }
 
     async function uploadPhoto(input) {
       if (!input.files?.[0]) return;
-      const dataUrl = await compressPhoto(input.files[0]);
-      await fetch(apiUrl('/api/moment'), {
-        method: 'POST', headers: {'content-type':'application/json'},
-        body: JSON.stringify({ author: getNick(), kind: 'photo', content: dataUrl })
-      });
+      showToast('胶片冲印压缩中...');
+      try {
+        const dataUrl = await compressPhoto(input.files[0]);
+        state = await apiFetch('/api/moment', {
+          method: 'POST', headers: {'content-type':'application/json'},
+          body: JSON.stringify({ author: getNick(), kind: 'photo', content: dataUrl })
+        });
+        updateDynamicViews();
+        showToast('拍立得已上墙！');
+      } catch (err) { alert(err.message); }
+      finally { input.value = ''; }
     }
 
     async function postExpense() {
-      const content = document.getElementById('expDesc').value.trim();
-      const yuan = parseFloat(document.getElementById('expAmount').value);
-      if (!content || isNaN(yuan) || yuan <= 0) return;
-      await fetch(apiUrl('/api/moment'), {
-        method: 'POST', headers: {'content-type':'application/json'},
-        body: JSON.stringify({ author: getNick(), kind: 'expense', content, amountCents: Math.round(yuan * 100) })
-      });
+      const descEl = document.getElementById('expDesc');
+      const amtEl = document.getElementById('expAmount');
+      const content = descEl.value.trim();
+      const yuan = parseFloat(amtEl.value);
+      if (!content || isNaN(yuan) || yuan <= 0) return alert('请填写消费内容和有效金额');
+      try {
+        state = await apiFetch('/api/moment', {
+          method: 'POST', headers: {'content-type':'application/json'},
+          body: JSON.stringify({ author: getNick(), kind: 'expense', content, amountCents: Math.round(yuan * 100) })
+        });
+        descEl.value = '';
+        amtEl.value = '';
+        updateDynamicViews();
+        showToast('已记入 AA 账单');
+      } catch (err) { alert(err.message); }
     }
 
-    async function castVote(choice) {
-      await fetch(apiUrl('/api/vote'), {
-        method: 'POST', headers: {'content-type':'application/json'},
-        body: JSON.stringify({ choice })
-      });
+    async function deleteMoment(id) {
+      if (!confirm('确定删除这条记录吗？')) return;
+      try {
+        state = await apiFetch('/api/moment/delete', {
+          method: 'POST', headers: {'content-type':'application/json'},
+          body: JSON.stringify({ id, author: getNick(), token: getAdminToken() })
+        });
+        updateDynamicViews();
+      } catch (err) { alert(err.message); }
+    }
+
+    async function castVote(choice, voteId) {
+      const key = `zy58_voted_${state.meta.slug}_${voteId}`;
+      if (localStorage.getItem(key)) return showToast('这轮你已经投过票啦');
+      try {
+        state = await apiFetch('/api/vote', {
+          method: 'POST', headers: {'content-type':'application/json'},
+          body: JSON.stringify({ choice })
+        });
+        localStorage.setItem(key, choice);
+        updateDynamicViews();
+        showToast('投票成功！');
+      } catch (err) { alert(err.message); }
+    }
+
+    async function createVote() {
+      const topicEl = document.getElementById('newTopic');
+      const aEl = document.getElementById('newOptA');
+      const bEl = document.getElementById('newOptB');
+      try {
+        state = await apiFetch('/api/vote/new', {
+          method: 'POST', headers: {'content-type':'application/json'},
+          body: JSON.stringify({ topic: topicEl.value, optA: aEl.value, optB: bEl.value })
+        });
+        topicEl.value = ''; aEl.value = ''; bEl.value = '';
+        updateDynamicViews();
+        showToast('新投票已发起！');
+      } catch (err) { alert(err.message); }
     }
 
     async function subscribeEmail() {
-      const email = document.getElementById('subEmail').value.trim();
-      const res = await fetch(apiUrl('/api/subscribe'), {
-        method: 'POST', headers: {'content-type':'application/json'},
-        body: JSON.stringify({ email })
-      });
-      if (res.ok) alert('预约成功！时间一到《回忆杂志》会准时飞进你的邮箱。');
-      else alert('请检查邮箱格式');
+      const el = document.getElementById('subEmail');
+      try {
+        await apiFetch('/api/subscribe', {
+          method: 'POST', headers: {'content-type':'application/json'},
+          body: JSON.stringify({ email: el.value.trim() })
+        });
+        el.value = '';
+        showToast('预约成功！封存时将寄送到你的邮箱');
+      } catch (err) { alert(err.message); }
     }
 
     async function sealNow() {
-      const token = prompt('请输入创建时获取的管理员密钥（adminToken）：');
+      let token = getAdminToken();
+      if (!token) token = prompt('请输入管理员密钥（adminToken）：') || '';
       if (!token) return;
-      const res = await fetch(apiUrl('/api/seal-now'), {
-        method: 'POST', headers: {'content-type':'application/json'},
-        body: JSON.stringify({ token })
-      });
-      if (!res.ok) alert('密钥不正确');
+      try {
+        await apiFetch('/api/seal-now', {
+          method: 'POST', headers: {'content-type':'application/json'},
+          body: JSON.stringify({ token })
+        });
+      } catch (err) { alert(err.message); }
     }
 
-    // 初始化拉取 + WebSocket 实时同步
     async function boot() {
-      const res = await fetch(apiUrl('/api/state'));
-      const data = await res.json();
+      const data = await apiFetch('/api/state');
       if (data.status === 'archived') {
         renderArchived(data.zine);
         return;
       }
       state = data;
-      renderActive();
+      renderShell();
+      updateDynamicViews();
 
-      const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${wsProto}//${location.host}${apiUrl('/ws')}`);
-      ws.onmessage = (ev) => {
-        const msg = JSON.parse(ev.data);
-        if (msg.type === 'sync') { state = msg.data; renderActive(); }
-        if (msg.type === 'archived') { renderArchived(msg.zine); }
+      const connectWs = () => {
+        const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const ws = new WebSocket(`${wsProto}//${location.host}${apiUrl('/ws')}`);
+        ws.onmessage = (ev) => {
+          const msg = JSON.parse(ev.data);
+          if (msg.type === 'sync') {
+            state = msg.data;
+            if (shellRendered) updateDynamicViews();
+          }
+          if (msg.type === 'archived') renderArchived(msg.zine);
+        };
+        ws.onclose = (ev) => {
+          if (ev.code !== 1000) setTimeout(connectWs, 3000);
+        };
       };
+      connectWs();
     }
 
     boot();
