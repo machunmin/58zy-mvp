@@ -2,6 +2,7 @@ import { GhostRoom, Env } from "./room";
 import { FireworkPlaza } from "./fireworks";
 import { sendResendEmail } from "./email";
 import { generateVibe, publishStoryVolume } from "./ai";
+import { ensureWeddingTables, handleWeddingRequest } from "./wedding";
 
 export { GhostRoom, FireworkPlaza };
 
@@ -180,7 +181,6 @@ async function getStoryPayload(db: D1Database) {
   };
 }
 
-// 写入一章接龙，并在满 50 章时自动由 AI 主编结集出版
 async function appendStoryChapterAndMaybePublish(
   env: Env,
   author: string,
@@ -240,9 +240,7 @@ async function appendStoryChapterAndMaybePublish(
         )
         .run();
 
-      // 精准按 id <= maxId 清理，避免并发写入的第 51 章被误删
       await env.DB.prepare("DELETE FROM story_chapters WHERE id <= ?").bind(maxId).run();
-
       publishedVolume = { vol: nextVol, title: meta.title, blurb: meta.blurb };
     }
   }
@@ -254,6 +252,23 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     try {
       const url = new URL(request.url);
+      const host = url.hostname.toLowerCase();
+
+      // ==========================================
+      // 独立婚礼品牌域名：xi.58zy.vip（彻底隔离）
+      // ==========================================
+      if (/\.(css|js|png|jpg|webp|svg|ico)$/i.test(url.pathname)) {
+        return env.ASSETS.fetch(request);
+      }
+      if (
+        host === "xi.58zy.vip" ||
+        url.pathname === "/wedding" ||
+        url.pathname === "/wedding/" ||
+        url.pathname.startsWith("/w/") ||
+        url.pathname.startsWith("/api/wedding/")
+      ) {
+        return handleWeddingRequest(request, env);
+      }
 
       // ==========================================
       // 脑洞 #1：2027 跨年实时同步电子烟花墙
@@ -599,6 +614,7 @@ export default {
 
   async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
     await ensureExtraTables(env.DB);
+    await ensureWeddingTables(env.DB);
     const now = Date.now();
 
     const due = await env.DB.prepare(
@@ -638,6 +654,23 @@ export default {
     const thirtyDaysAgo = now - 30 * 86_400_000;
     const sixtyDaysAgo = now - 60 * 86_400_000;
     const sevenDaysAgoStr = new Date(now - 7 * 86_400_000).toISOString().slice(0, 10);
+
+    // 清理过期婚礼（跳过 demo 样板）
+    const expiredWeddings = await env.DB.prepare(
+      "SELECT slug FROM weddings WHERE slug != 'demo' AND expire_at < ? LIMIT 20"
+    )
+      .bind(now)
+      .all<{ slug: string }>();
+
+    for (const ew of expiredWeddings.results || []) {
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM wedding_photos WHERE slug = ?").bind(ew.slug),
+        env.DB.prepare("DELETE FROM wedding_seats WHERE slug = ?").bind(ew.slug),
+        env.DB.prepare("DELETE FROM wedding_rsvps WHERE slug = ?").bind(ew.slug),
+        env.DB.prepare("DELETE FROM wedding_gifts WHERE slug = ?").bind(ew.slug),
+        env.DB.prepare("DELETE FROM weddings WHERE slug = ?").bind(ew.slug),
+      ]);
+    }
 
     await env.DB.batch([
       env.DB.prepare("DELETE FROM rooms WHERE expire_at < ?").bind(thirtyDaysAgo),
