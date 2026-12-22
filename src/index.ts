@@ -84,6 +84,7 @@ async function ensureExtraTables(db: D1Database) {
 
 function cleanEmailReplyText(raw: string): string {
   return raw
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
     .replace(/<[^>]+>/g, " ")
     .split(/\r?\n/)
     .filter((line) => !line.trim().startsWith(">") && !/^On .+ wrote:$/i.test(line.trim()))
@@ -99,7 +100,7 @@ export default {
       const url = new URL(request.url);
 
       // ==========================================
-      // 脑洞 #1：2027 跨年实时同步电子烟花墙 (/fireworks)
+      // 脑洞 #1：2027 跨年实时同步电子烟花墙（零 D1 限流消耗）
       // ==========================================
       if (url.pathname === "/fireworks" && request.method === "GET") {
         return env.ASSETS.fetch(new URL("/fireworks.html", request.url));
@@ -119,19 +120,19 @@ export default {
             .run();
           return Response.json({ ok: true });
         }
-        if (url.pathname === "/api/fireworks/launch" && request.method === "POST") {
-          const ip = request.headers.get("cf-connecting-ip") || "local";
-          const ok = await checkIpRateLimit(env.DB, `fw:${ip}`, 40);
-          if (!ok) {
-            return Response.json({ error: "放烟花太快啦，慢点许愿～" }, { status: 429 });
-          }
-        }
         const fwStub = env.FIREWORK_DO.get(env.FIREWORK_DO.idFromName("nye-2027"));
+        if (url.pathname === "/api/fireworks/launch" && request.method === "POST") {
+          const headers = new Headers(request.headers);
+          headers.set("x-client-ip", request.headers.get("cf-connecting-ip") || "local");
+          return fwStub.fetch(
+            new Request(request.url, { method: "POST", headers, body: request.body })
+          );
+        }
         return fwStub.fetch(request);
       }
 
       // ==========================================
-      // 脑洞 #5：零界面“回邮件就能接龙小说” (/story & Resend Inbound Webhook)
+      // 脑洞 #5：零界面“回邮件就能接龙小说”
       // ==========================================
       if (url.pathname === "/story" && request.method === "GET") {
         return env.ASSETS.fetch(new URL("/story.html", request.url));
@@ -167,12 +168,13 @@ export default {
         return Response.json({ ok: true, chapters: rows.results || [] });
       }
 
-      // Resend email.received Webhook（收信仅含 email_id，需再拉取正文）
       if (url.pathname === "/api/webhooks/resend-inbound" && request.method === "POST") {
         const event = (await request.json().catch(() => null)) as {
           type?: string;
-          data?: { email_id?: string; from?: string };
+          data?: { email_id?: string; from?: string; subject?: string };
         } | null;
+
+        console.log("[Inbound Event]", event?.type, event?.data?.email_id);
 
         if (event?.type === "email.received" && event.data?.email_id && env.RESEND_API_KEY) {
           try {
@@ -185,23 +187,31 @@ export default {
                 },
               }
             );
-            if (res.ok) {
-              const mail = (await res.json()) as {
-                from?: string;
-                text?: string;
-                html?: string;
-              };
-              const bodyText = cleanEmailReplyText(mail.text || mail.html || "");
-              if (bodyText.length >= 2) {
-                const rawFrom = mail.from || event.data.from || "神秘邮差";
-                const nick = rawFrom.replace(/<[^>]+>/g, "").replace(/["']/g, "").trim().slice(0, 16) || "匿名笔友";
-                await ensureExtraTables(env.DB);
-                await env.DB.prepare(
-                  "INSERT INTO story_chapters (author, source, content, created_at) VALUES (?, 'email', ?, ?)"
-                )
-                  .bind(nick, bodyText, Date.now())
-                  .run();
-              }
+            const rawRes = await res.text();
+            if (!res.ok) {
+              console.error("[Inbound Fetch Failed]", res.status, rawRes);
+              return Response.json({ received: true, error: `resend ${res.status}: ${rawRes}` });
+            }
+            const mail = JSON.parse(rawRes) as {
+              from?: string;
+              subject?: string;
+              text?: string | null;
+              html?: string | null;
+            };
+            const rawBody = mail.text || mail.html || mail.subject || event.data.subject || "";
+            const bodyText = cleanEmailReplyText(rawBody);
+            if (bodyText.length >= 1) {
+              const rawFrom = mail.from || event.data.from || "神秘邮差";
+              const nick =
+                rawFrom.replace(/<[^>]+>/g, "").replace(/["']/g, "").trim().slice(0, 16) ||
+                "匿名笔友";
+              await ensureExtraTables(env.DB);
+              await env.DB.prepare(
+                "INSERT INTO story_chapters (author, source, content, created_at) VALUES (?, 'email', ?, ?)"
+              )
+                .bind(nick, bodyText, Date.now())
+                .run();
+              console.log("[Inbound Saved]", nick, bodyText.slice(0, 30));
             }
           } catch (err) {
             console.error("[Inbound Webhook Error]", err);
