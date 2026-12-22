@@ -10,6 +10,7 @@ import {
 
 export interface Env extends AiEnv {
   ROOM_DO: DurableObjectNamespace<GhostRoom>;
+  FIREWORK_DO: DurableObjectNamespace;
   DB: D1Database;
   ASSETS: Fetcher;
   RESEND_API_KEY?: string;
@@ -26,6 +27,7 @@ interface RoomMeta {
   darkroom: boolean;
   adminToken: string;
   roomUrl: string;
+  secretUnlockAt?: number;
 }
 
 interface MomentRow {
@@ -38,7 +40,22 @@ interface MomentRow {
   created_at: number;
 }
 
+interface SecretRow {
+  id: number;
+  content: string;
+  created_at: number;
+}
+
 const VALID_IMAGE_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+
+function shuffle<T>(arr: T[]): T[] {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
 
 export class GhostRoom extends DurableObject<Env> {
   private isArchiving = false;
@@ -68,11 +85,15 @@ export class GhostRoom extends DurableObject<Env> {
           count_a INTEGER NOT NULL DEFAULT 0,
           count_b INTEGER NOT NULL DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS secrets (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          content TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS subscribers (
           email TEXT PRIMARY KEY
         );
       `);
-      // 兼容老房间表结构平滑升级
       try {
         this.ctx.storage.sql.exec("ALTER TABLE moments ADD COLUMN caption TEXT DEFAULT ''");
       } catch {}
@@ -84,6 +105,17 @@ export class GhostRoom extends DurableObject<Env> {
       .exec<{ v: string }>("SELECT v FROM kv_meta WHERE k = 'meta'")
       .toArray()[0];
     return row ? (JSON.parse(row.v) as RoomMeta) : null;
+  }
+
+  private getFlag(key: string): string | null {
+    const row = this.ctx.storage.sql
+      .exec<{ v: string }>("SELECT v FROM kv_meta WHERE k = ?", key)
+      .toArray()[0];
+    return row?.v ?? null;
+  }
+
+  private getOnlineCount(): number {
+    return this.ctx.getWebSockets().length;
   }
 
   private buildState() {
@@ -111,6 +143,13 @@ export class GhostRoom extends DurableObject<Env> {
         return { ...m, locked: false };
       });
 
+    // 匿名真心话黑市：倒计时最后阶段或管理员开箱前绝不下发内容，开箱后彻底打乱顺序
+    const unlockAt = meta?.secretUnlockAt ?? (meta ? meta.expireAt - 30 * 60_000 : 0);
+    const secretsUnlocked = this.getFlag("secrets_unlocked") === "1" || (unlockAt > 0 && now >= unlockAt);
+    const secretRows = this.ctx.storage.sql
+      .exec<SecretRow>("SELECT id, content, created_at FROM secrets ORDER BY id DESC LIMIT 40")
+      .toArray();
+
     const vote =
       this.ctx.storage.sql
         .exec("SELECT id, topic, opt_a, opt_b, count_a, count_b FROM votes ORDER BY id DESC LIMIT 1")
@@ -128,14 +167,19 @@ export class GhostRoom extends DurableObject<Env> {
           revealAt: meta.revealAt,
           darkroom: meta.darkroom,
           roomUrl: meta.roomUrl,
+          secretUnlockAt: unlockAt,
         }
       : null;
 
     return {
       status: "active",
       meta: publicMeta,
+      onlineCount: this.getOnlineCount(),
       moments,
       vote,
+      secretCount: secretRows.length,
+      secretsUnlocked,
+      secrets: secretsUnlocked ? shuffle(secretRows.map((s) => s.content)) : [],
       subscriberCount: subCountRow?.c ?? 0,
     };
   }
@@ -157,6 +201,8 @@ export class GhostRoom extends DurableObject<Env> {
       const [client, server] = Object.values(pair);
       this.ctx.acceptWebSocket(server);
       server.send(JSON.stringify({ type: "sync", data: this.buildState() }));
+      // 实时通知所有人篝火旁又多了一个人
+      this.broadcast({ type: "online", onlineCount: this.getOnlineCount() });
       return new Response(null, { status: 101, webSocket: client });
     }
 
@@ -169,6 +215,12 @@ export class GhostRoom extends DurableObject<Env> {
         voteOptB?: string;
       };
 
+      const durationMs = Math.max(60_000, body.expireAt - Date.now());
+      const secretUnlockAt =
+        durationMs <= 10 * 60_000
+          ? body.expireAt - Math.round(durationMs * 0.25)
+          : body.expireAt - 30 * 60_000;
+
       const meta: RoomMeta = {
         slug: body.slug,
         title: body.title,
@@ -178,6 +230,7 @@ export class GhostRoom extends DurableObject<Env> {
         darkroom: Boolean(body.darkroom),
         adminToken: body.adminToken,
         roomUrl: body.roomUrl,
+        secretUnlockAt,
       };
 
       this.ctx.storage.sql.exec(
@@ -187,7 +240,7 @@ export class GhostRoom extends DurableObject<Env> {
 
       const welcome =
         (body.welcomeNote || "").trim() ||
-        `欢迎来到「${meta.title}」！倒计时归零后，临时数据将被彻底销毁，仅封存数字纪念杂志。`;
+        `欢迎来到「${meta.title}」！倒计时归零后，临时数据将被彻底销毁，仅封存数字纪念杂志与电影分镜卡。`;
 
       this.ctx.storage.sql.exec(
         "INSERT INTO moments (author, kind, content, caption, amount_cents, created_at) VALUES (?, 'note', ?, '', 0, ?)",
@@ -223,7 +276,52 @@ export class GhostRoom extends DurableObject<Env> {
       return Response.json(this.buildState());
     }
 
-    // 1. Gemini 拍小票自动识别 AA 金额与明细
+    // 🔥 电子篝火：往火堆扔一根柴（全员实时同步火花与声效）
+    if (url.pathname === "/api/campfire/wood" && request.method === "POST") {
+      const body = (await request.json().catch(() => ({}))) as { author?: string };
+      const author = (body.author || "旅伴").trim().slice(0, 12) || "旅伴";
+      this.broadcast({ type: "wood", author, onlineCount: this.getOnlineCount() });
+      return Response.json({ ok: true, onlineCount: this.getOnlineCount() });
+    }
+
+    // 🕵️ 匿名真心话黑市：投递秘密（不存任何作者信息！）
+    if (url.pathname === "/api/secrets" && request.method === "POST") {
+      const body = (await request.json()) as { content?: string };
+      const content = (body.content || "").trim().slice(0, 140);
+      if (!content) return Response.json({ error: "写下一句悄悄话再扔进匣子吧" }, { status: 400 });
+
+      const countRow = this.ctx.storage.sql
+        .exec<{ c: number }>("SELECT COUNT(*) as c FROM secrets")
+        .toArray()[0];
+      if ((countRow?.c ?? 0) >= 40) {
+        return Response.json({ error: "秘密匣已经塞满 40 张纸条啦！" }, { status: 400 });
+      }
+
+      this.ctx.storage.sql.exec(
+        "INSERT INTO secrets (content, created_at) VALUES (?, ?)",
+        content,
+        Date.now()
+      );
+      const state = this.buildState();
+      this.broadcast({ type: "sync", data: state });
+      return Response.json(state);
+    }
+
+    // 管理员提前开箱揭晓所有匿名秘密
+    if (url.pathname === "/api/secrets/unlock" && request.method === "POST") {
+      const body = (await request.json()) as { token?: string };
+      const meta = this.getMeta();
+      if (!meta || body.token !== meta.adminToken) {
+        return Response.json({ error: "仅管理员可提前开箱揭晓秘密" }, { status: 403 });
+      }
+      this.ctx.storage.sql.exec(
+        "INSERT OR REPLACE INTO kv_meta (k, v) VALUES ('secrets_unlocked', '1')"
+      );
+      const state = this.buildState();
+      this.broadcast({ type: "sync", data: state });
+      return Response.json(state);
+    }
+
     if (url.pathname === "/api/ai/receipt" && request.method === "POST") {
       const body = (await request.json()) as { image?: string };
       const img = (body.image || "").trim();
@@ -240,7 +338,6 @@ export class GhostRoom extends DurableObject<Env> {
       return Response.json(parsed);
     }
 
-    // 2. Groq 0.2秒聚会搞事任务盲盒
     if (url.pathname === "/api/ai/task" && request.method === "POST") {
       const meta = this.getMeta();
       const recentNotes = this.ctx.storage.sql
@@ -412,6 +509,7 @@ export class GhostRoom extends DurableObject<Env> {
 
   async webSocketClose(ws: WebSocket, code: number, reason: string) {
     ws.close(code, reason);
+    this.broadcast({ type: "online", onlineCount: this.getOnlineCount() });
   }
 
   async alarm() {
@@ -431,6 +529,13 @@ export class GhostRoom extends DurableObject<Env> {
         )
         .toArray();
 
+      const allSecrets = shuffle(
+        this.ctx.storage.sql
+          .exec<SecretRow>("SELECT id, content, created_at FROM secrets")
+          .toArray()
+          .map((s) => s.content)
+      ).slice(0, 20);
+
       const subscribers = this.ctx.storage.sql
         .exec<{ email: string }>("SELECT email FROM subscribers")
         .toArray()
@@ -448,12 +553,12 @@ export class GhostRoom extends DurableObject<Env> {
       let photos = allMoments.filter((m) => m.kind === "photo").slice(0, 8);
       const photoCount = allMoments.filter((m) => m.kind === "photo").length;
 
-      // DeepSeek 主编登场：撰写本期刊首语 + 人物趣味颁奖台
       const editorialData = await writeClosingEditorial(this.env, {
         title: meta.title,
         notes: notes.filter((n) => n.author !== "空间守护灵"),
         paidByPerson,
         photoCount,
+        secretCount: allSecrets.length,
       });
 
       const buildZine = (photoList: MomentRow[]) => ({
@@ -463,6 +568,8 @@ export class GhostRoom extends DurableObject<Env> {
         archivedAt: Date.now(),
         editorial: editorialData.editorial,
         awards: editorialData.awards,
+        movie: editorialData.movie,
+        secrets: allSecrets,
         stats: {
           momentCount: allMoments.length,
           photoCount,
@@ -493,6 +600,13 @@ export class GhostRoom extends DurableObject<Env> {
 
       if (subscribers.length > 0) {
         try {
+          const castHtml = (editorialData.movie?.cast || [])
+            .map(
+              (c) =>
+                `<p style="margin:6px 0;font-size:13px;">🎬 <b>${escapeHtml(c.name)}</b> 饰 <i>${escapeHtml(c.role)}</i>：“${escapeHtml(c.quote)}”</p>`
+            )
+            .join("");
+
           const awardsHtml = (editorialData.awards || [])
             .map(
               (a) =>
@@ -508,29 +622,23 @@ export class GhostRoom extends DurableObject<Env> {
             )
             .join("");
 
-          const expenseRowsHtml = Object.entries(paidByPerson)
-            .map(
-              ([name, cents]) =>
-                `<p style="margin:4px 0;font-size:13px;">• ${escapeHtml(name)} 垫付：<b>¥${(cents / 100).toFixed(2)}</b></p>`
-            )
-            .join("");
-
           const html = `
             <div style="font-family:-apple-system,BlinkMacSystemFont,sans-serif;max-width:560px;margin:0 auto;background:#F7F4EF;padding:28px;border-radius:16px;color:#1A1917;">
-              <div style="font-size:12px;letter-spacing:2px;color:#D95D39;font-weight:700;">58ZY.VIP · MEMORY ARCHIVE</div>
+              <div style="font-size:12px;letter-spacing:2px;color:#D95D39;font-weight:700;">58ZY · MEMORY ARCHIVE</div>
               <h1 style="margin:8px 0 12px;font-size:24px;">《${escapeHtml(meta.title)}》已优雅谢幕</h1>
               <blockquote style="background:#fff;margin:14px 0;padding:16px;border-left:4px solid #D95D39;border-radius:8px;line-height:1.7;color:#333;">
                 ${escapeHtml(editorialData.editorial)}
               </blockquote>
-              ${awardsHtml ? `<div style="background:#fff;padding:16px;border-radius:12px;margin:14px 0;border:1px solid #E5DFD5;"><div style="font-weight:700;margin-bottom:6px;">🏅 本场趣味颁奖台</div>${awardsHtml}</div>` : ""}
-              <div style="background:#fff;padding:16px;border-radius:12px;margin:14px 0;border:1px solid #E5DFD5;">
-                <p style="margin:0 0 8px;">📸 拍立得照片：<b>${zine.stats.photoCount}</b> 张（点击下方打开完整画册）</p>
-                <p style="margin:0 0 8px;">🧾 AA 总消费：<b>¥${zine.stats.totalExpenseYuan}</b></p>
-                ${expenseRowsHtml}
+              <div style="background:#1A1917;color:#F4EFE6;padding:18px;border-radius:12px;margin:14px 0;">
+                <div style="font-size:11px;letter-spacing:2px;color:#F59E0B;">AI DIRECTOR CUT · ${escapeHtml(editorialData.movie.style)}</div>
+                <div style="font-size:20px;font-weight:700;margin:6px 0 2px;">《${escapeHtml(editorialData.movie.title)}》</div>
+                <div style="font-size:11px;opacity:.7;margin-bottom:10px;">${escapeHtml(editorialData.movie.enTitle)}</div>
+                ${castHtml}
               </div>
+              ${awardsHtml ? `<div style="background:#fff;padding:16px;border-radius:12px;margin:14px 0;border:1px solid #E5DFD5;"><div style="font-weight:700;margin-bottom:6px;">🏅 本场趣味颁奖台</div>${awardsHtml}</div>` : ""}
               ${notesHtml ? `<h3 style="margin:16px 0 8px;">✨ 现场金句摘录</h3><ul style="padding-left:18px;line-height:1.6;">${notesHtml}</ul>` : ""}
               <div style="margin-top:24px;">
-                <a href="${escapeHtml(meta.roomUrl)}" style="display:inline-block;background:#1A1917;color:#F7F4EF;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:600;">打开《数字纪念杂志》完整版 →</a>
+                <a href="${escapeHtml(meta.roomUrl)}" style="display:inline-block;background:#1A1917;color:#F7F4EF;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:600;">打开《数字纪念杂志》完整版（含照片与秘密纸条）→</a>
               </div>
               <p style="margin-top:24px;font-size:12px;color:#999;">由 mail.58zy.vip 自动投递 · 用完即走，记忆长存</p>
             </div>
@@ -540,7 +648,7 @@ export class GhostRoom extends DurableObject<Env> {
             this.env,
             subscribers.map((to) => ({
               to,
-              subject: `📮 你的「${meta.title}」58小时数字纪念报已送达`,
+              subject: `📮 你的「${meta.title}」58小时数字纪念报 & 电影海报已送达`,
               html,
             }))
           );
