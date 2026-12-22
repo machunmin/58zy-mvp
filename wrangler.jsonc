@@ -11,7 +11,6 @@
     "binding": "ASSETS"
   },
 
-  // 仅占用 go.58zy.vip 这一个固定二级域名，绝不碰其他任何域名
   "routes": [
     { "pattern": "go.58zy.vip", "custom_domain": true }
   ],
@@ -26,7 +25,8 @@
 
   "durable_objects": {
     "bindings": [
-      { "name": "ROOM_DO", "class_name": "GhostRoom" }
+      { "name": "ROOM_DO", "class_name": "GhostRoom" },
+      { "name": "FIREWORK_DO", "class_name": "FireworkPlaza" }
     ]
   },
 
@@ -34,6 +34,10 @@
     {
       "tag": "v1",
       "new_sqlite_classes": ["GhostRoom"]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["FireworkPlaza"]
     }
   ],
 
