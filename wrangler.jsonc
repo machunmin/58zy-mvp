@@ -11,8 +11,10 @@
     "binding": "ASSETS"
   },
 
+  // 仅占用 go.58zy.vip 和 xi.58zy.vip 两个固定二级域名，绝不碰 * 泛域名与其他二级域名
   "routes": [
-    { "pattern": "go.58zy.vip", "custom_domain": true }
+    { "pattern": "go.58zy.vip", "custom_domain": true },
+    { "pattern": "xi.58zy.vip", "custom_domain": true }
   ],
 
   "ai": {
