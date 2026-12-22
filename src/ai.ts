@@ -6,6 +6,19 @@ export interface AiEnv {
   ZHIPU_API_KEY?: string;
 }
 
+export interface MovieScript {
+  title: string;
+  enTitle: string;
+  style: string;
+  cast: Array<{ name: string; role: string; quote: string }>;
+}
+
+export interface EditorialResult {
+  editorial: string;
+  awards: Array<{ badge: string; winner: string; reason: string }>;
+  movie: MovieScript;
+}
+
 const VALID_THEMES = new Set(["film", "forest", "y2k", "midnight"]);
 const VALID_SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$/;
 
@@ -20,15 +33,14 @@ function cleanAndParseJson<T>(raw: string): T | null {
   }
 }
 
-// 通用 OpenAI 兼容格式调用（智谱 / Groq / DeepSeek 通用）
 async function callOpenAICompat(
   url: string,
   apiKey: string | undefined,
   model: string,
   system: string,
   user: string,
-  maxTokens = 360,
-  timeoutMs = 7000
+  maxTokens = 420,
+  timeoutMs = 7500
 ): Promise<string | null> {
   const key = apiKey?.trim();
   if (!key) return null;
@@ -47,7 +59,7 @@ async function callOpenAICompat(
           { role: "user", content: user },
         ],
         max_tokens: maxTokens,
-        temperature: 0.75,
+        temperature: 0.78,
       }),
     });
     if (!res.ok) {
@@ -64,7 +76,6 @@ async function callOpenAICompat(
   }
 }
 
-// Gemini 原生文本/多模态调用
 async function callGemini(
   apiKey: string | undefined,
   prompt: string,
@@ -97,7 +108,7 @@ async function callGemini(
           },
           body: JSON.stringify({
             contents: [{ parts }],
-            generationConfig: { temperature: 0.7, maxOutputTokens: 400 },
+            generationConfig: { temperature: 0.72, maxOutputTokens: 700 },
           }),
         }
       );
@@ -117,8 +128,7 @@ async function callGemini(
   return null;
 }
 
-// Cloudflare Workers AI 兜底
-async function callWorkersAi(env: AiEnv, system: string, user: string): Promise<string | null> {
+async function callWorkersAi(env: AiEnv, system: string, user: string, maxTokens = 400): Promise<string | null> {
   if (!env.AI) return null;
   for (const model of ["@cf/zai-org/glm-4.7-flash", "@cf/google/gemma-4-26b-a4b-it"]) {
     try {
@@ -127,7 +137,7 @@ async function callWorkersAi(env: AiEnv, system: string, user: string): Promise<
           { role: "system", content: system },
           { role: "user", content: user },
         ],
-        max_tokens: 340,
+        max_tokens: maxTokens,
         temperature: 0.75,
       })) as { response?: string; choices?: Array<{ message?: { content?: string } }> };
       const txt = res.response || res.choices?.[0]?.message?.content;
@@ -137,9 +147,6 @@ async function callWorkersAi(env: AiEnv, system: string, user: string): Promise<
   return null;
 }
 
-// ==========================================================
-// 1. 一句话造梦路由：智谱免费 -> Groq免费 -> Gemini -> Workers AI -> 本地兜底
-// ==========================================================
 export async function generateVibe(env: AiEnv, prompt: string) {
   const system = `你是极具审美与网感的聚会策划师。根据描述输出严格 JSON（勿输出多余解释）：
 {
@@ -217,9 +224,6 @@ export async function generateVibe(env: AiEnv, prompt: string) {
   };
 }
 
-// ==========================================================
-// 2. Gemini 多模态绝技：小票识账 & 拍立得看图题字
-// ==========================================================
 export async function parseReceiptImage(
   env: AiEnv,
   imageDataUrl: string
@@ -248,9 +252,6 @@ export async function captionPolaroidImage(
   return raw.replace(/["'“”#\n]/g, "").trim().slice(0, 26);
 }
 
-// ==========================================================
-// 3. Groq 0.2秒极速盲盒：聚会破冰 / 搞事任务卡
-// ==========================================================
 export async function drawIcebreakerTask(
   env: AiEnv,
   roomTitle: string,
@@ -292,7 +293,7 @@ export async function drawIcebreakerTask(
         5500
       ),
     () => callGemini(env.GEMINI_API_KEY, `${system}\n${user}`, undefined, 5500),
-    () => callWorkersAi(env, system, user),
+    () => callWorkersAi(env, system, user, 180),
   ];
 
   for (const run of attempts) {
@@ -316,9 +317,7 @@ export async function drawIcebreakerTask(
   return fallbacks[Math.floor(Math.random() * fallbacks.length)];
 }
 
-// ==========================================================
-// 4. DeepSeek 主编压轴：58小时封存卷首语 + 人物趣味颁奖台
-// ==========================================================
+// 一次调用同时生成：《主编卷首语》+《趣味颁奖台》+《如果拍成一部电影分镜卡》
 export async function writeClosingEditorial(
   env: AiEnv,
   summary: {
@@ -326,8 +325,9 @@ export async function writeClosingEditorial(
     notes: Array<{ author: string; content: string }>;
     paidByPerson: Record<string, number>;
     photoCount: number;
+    secretCount: number;
   }
-): Promise<{ editorial: string; awards: Array<{ badge: string; winner: string; reason: string }> }> {
+): Promise<EditorialResult> {
   const notesText = summary.notes
     .slice(0, 20)
     .map((n) => `${n.author}: ${n.content}`)
@@ -336,18 +336,24 @@ export async function writeClosingEditorial(
     .map(([k, cents]) => `${k}垫付¥${(cents / 100).toFixed(2)}`)
     .join(", ");
 
-  const system = `你是极具文学感与幽默感的《数字纪念杂志》主编。一场名为「${summary.title}」的58小时限时聚会刚刚结束。
-请根据现场记录，写一段走心又不失幽默的刊首语（90~150字），并颁发 2~3 个趣味人物奖项（如果没有足够人物就颁给整体氛围）。
-输出严格 JSON：
+  const system = `你是极具文学感与电影感的《数字纪念杂志》主编兼导演。一场名为「${summary.title}」的58小时聚会刚落幕。
+请一次输出严格 JSON（不要多余文字）：
 {
-  "editorial": "杂志刊首语",
+  "editorial": "80~140字走心又不失幽默的杂志刊首语",
   "awards": [
-    {"badge": "🏆 奖项名称", "winner": "获奖人昵称", "reason": "不超过18字颁奖理由"}
-  ]
+    {"badge": "🏆 奖项名", "winner": "昵称", "reason": "<=18字理由"}
+  ],
+  "movie": {
+    "title": "中文电影片名（如：莫干山快车）",
+    "enTitle": "英文片名（如：MOGAN EXPRESS）",
+    "style": "导演风格（如：王家卫霓虹 / 宫崎骏治愈 / 港式喜剧）",
+    "cast": [
+      {"name": "昵称", "role": "电影角色定位", "quote": "一句量身定制的经典电影台词"}
+    ]
+  }
 }`;
-  const user = `照片数：${summary.photoCount}张\n账单：${billText || "无"}\n现场记录：\n${notesText || "大家玩得很开心，忘记打字了"}`;
+  const user = `照片数：${summary.photoCount}张\n匿名秘密数：${summary.secretCount}条\n账单：${billText || "无"}\n现场记录：\n${notesText || "大家玩得很开心，忘记打字了"}`;
 
-  // DeepSeek 最优先，若余额耗尽或超时无缝切智谱/Groq/Gemini/Workers AI
   const attempts: Array<() => Promise<string | null>> = [
     () =>
       callOpenAICompat(
@@ -356,8 +362,8 @@ export async function writeClosingEditorial(
         "deepseek-flash",
         system,
         user,
-        500,
-        8000
+        750,
+        8500
       ),
     () =>
       callOpenAICompat(
@@ -366,8 +372,8 @@ export async function writeClosingEditorial(
         "GLM-4.7-Flash",
         system,
         user,
-        500,
-        7000
+        750,
+        7500
       ),
     () =>
       callOpenAICompat(
@@ -376,11 +382,11 @@ export async function writeClosingEditorial(
         "qwen/qwen3.8-27b",
         system,
         user,
-        500,
-        6000
+        750,
+        6500
       ),
-    () => callGemini(env.GEMINI_API_KEY, `${system}\n\n${user}`, undefined, 7000),
-    () => callWorkersAi(env, system, user),
+    () => callGemini(env.GEMINI_API_KEY, `${system}\n\n${user}`, undefined, 7500),
+    () => callWorkersAi(env, system, user, 700),
   ];
 
   for (const run of attempts) {
@@ -389,7 +395,14 @@ export async function writeClosingEditorial(
     const parsed = cleanAndParseJson<{
       editorial?: string;
       awards?: Array<{ badge?: string; winner?: string; reason?: string }>;
+      movie?: {
+        title?: string;
+        enTitle?: string;
+        style?: string;
+        cast?: Array<{ name?: string; role?: string; quote?: string }>;
+      };
     }>(text);
+
     if (parsed?.editorial) {
       return {
         editorial: parsed.editorial.slice(0, 240),
@@ -398,6 +411,16 @@ export async function writeClosingEditorial(
           winner: (a.winner || "全体旅伴").slice(0, 16),
           reason: (a.reason || "感谢出现在这闪闪发光的58小时里").slice(0, 32),
         })),
+        movie: {
+          title: (parsed.movie?.title || `${summary.title}`).slice(0, 18),
+          enTitle: (parsed.movie?.enTitle || "58 HOURS EXPRESS").slice(0, 28).toUpperCase(),
+          style: (parsed.movie?.style || "胶片公路片").slice(0, 14),
+          cast: (parsed.movie?.cast || []).slice(0, 4).map((c) => ({
+            name: (c.name || "旅伴").slice(0, 14),
+            role: (c.role || "自由灵魂").slice(0, 12),
+            quote: (c.quote || "如果记忆有期限，我希望是这58小时。").slice(0, 40),
+          })),
+        },
       };
     }
   }
@@ -407,5 +430,13 @@ export async function writeClosingEditorial(
     awards: [
       { badge: "🌙 58小时在场奖", winner: "全体旅伴", reason: "把短暂的周末过成了闪耀的独家记忆" },
     ],
+    movie: {
+      title: summary.title.slice(0, 16),
+      enTitle: "58 HOURS ONLY",
+      style: "复古胶片文艺片",
+      cast: [
+        { name: "全体旅伴", role: "限时主角", quote: "有些相遇不必永久，闪耀过 58 小时就已足够。" },
+      ],
+    },
   };
 }
