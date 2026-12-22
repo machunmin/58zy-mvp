@@ -1,13 +1,16 @@
 import { GhostRoom, Env } from "./room";
 import { FireworkPlaza } from "./fireworks";
 import { sendResendEmail } from "./email";
-import { generateVibe } from "./ai";
+import { generateVibe, publishStoryVolume } from "./ai";
 
 export { GhostRoom, FireworkPlaza };
 
 const RESERVED_SLUGS = new Set(["www", "mail", "api", "admin", "app", "cdn", "static"]);
 const VALID_THEMES = new Set(["film", "forest", "y2k", "midnight"]);
 const VALID_SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$/;
+const CHAPTERS_PER_VOLUME = 50;
+const DEFAULT_OPENING =
+  "凌晨两点，便利店的自动门突然开了一次，但门外没有风，也没有人，只有地上躺着一张写着「2027」的旧车票……";
 
 function escapeHtml(str: string): string {
   return String(str)
@@ -74,6 +77,19 @@ async function ensureExtraTables(db: D1Database) {
       )`
     ),
     db.prepare(
+      `CREATE TABLE IF NOT EXISTS story_volumes (
+        vol INTEGER PRIMARY KEY,
+        title TEXT NOT NULL,
+        blurb TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        next_opening TEXT NOT NULL,
+        author_count INTEGER NOT NULL,
+        chapter_count INTEGER NOT NULL,
+        chapters_json TEXT NOT NULL,
+        published_at INTEGER NOT NULL
+      )`
+    ),
+    db.prepare(
       `CREATE TABLE IF NOT EXISTS firework_subs (
         email TEXT PRIMARY KEY,
         created_at INTEGER NOT NULL
@@ -94,13 +110,153 @@ function cleanEmailReplyText(raw: string): string {
     .slice(0, 400);
 }
 
+interface StoryChapterRow {
+  id: number;
+  author: string;
+  source: string;
+  content: string;
+  created_at: number;
+}
+
+interface StoryVolumeRow {
+  vol: number;
+  title: string;
+  blurb: string;
+  summary: string;
+  next_opening: string;
+  author_count: number;
+  chapter_count: number;
+  chapters_json: string;
+  published_at: number;
+}
+
+async function getStoryPayload(db: D1Database) {
+  await ensureExtraTables(db);
+  const chaptersRes = await db
+    .prepare(
+      `SELECT * FROM (
+         SELECT id, author, source, content, created_at
+         FROM story_chapters ORDER BY id DESC LIMIT ?
+       ) ORDER BY id ASC`
+    )
+    .bind(CHAPTERS_PER_VOLUME)
+    .all<StoryChapterRow>();
+
+  const volumesRes = await db
+    .prepare(
+      `SELECT vol, title, blurb, summary, next_opening, author_count, chapter_count, chapters_json, published_at
+       FROM story_volumes ORDER BY vol DESC LIMIT 20`
+    )
+    .all<StoryVolumeRow>();
+
+  const rawVolumes = volumesRes.results || [];
+  const latestVol = rawVolumes[0];
+  const currentVol = (latestVol?.vol ?? 0) + 1;
+  const nextOpening = latestVol?.next_opening || DEFAULT_OPENING;
+
+  const volumes = rawVolumes.map((v) => ({
+    vol: v.vol,
+    title: v.title,
+    blurb: v.blurb,
+    summary: v.summary,
+    authorCount: v.author_count,
+    chapterCount: v.chapter_count,
+    publishedAt: v.published_at,
+    chapters: (() => {
+      try {
+        return JSON.parse(v.chapters_json);
+      } catch {
+        return [];
+      }
+    })(),
+  }));
+
+  return {
+    currentVol,
+    chapterTarget: CHAPTERS_PER_VOLUME,
+    nextOpening,
+    chapters: chaptersRes.results || [],
+    volumes,
+  };
+}
+
+// 写入一章接龙，并在满 50 章时自动由 AI 主编结集出版
+async function appendStoryChapterAndMaybePublish(
+  env: Env,
+  author: string,
+  source: "web" | "email",
+  content: string
+) {
+  await ensureExtraTables(env.DB);
+  await env.DB.prepare(
+    "INSERT INTO story_chapters (author, source, content, created_at) VALUES (?, ?, ?, ?)"
+  )
+    .bind(author, source, content, Date.now())
+    .run();
+
+  const countRow = await env.DB.prepare("SELECT COUNT(*) as c FROM story_chapters").first<{
+    c: number;
+  }>();
+  let publishedVolume: { vol: number; title: string; blurb: string } | null = null;
+
+  if ((countRow?.c ?? 0) >= CHAPTERS_PER_VOLUME) {
+    const batchRes = await env.DB.prepare(
+      `SELECT id, author, source, content, created_at
+       FROM story_chapters ORDER BY id ASC LIMIT ?`
+    )
+      .bind(CHAPTERS_PER_VOLUME)
+      .all<StoryChapterRow>();
+
+    const finished = batchRes.results || [];
+    if (finished.length >= CHAPTERS_PER_VOLUME) {
+      const maxId = finished[finished.length - 1].id;
+      const maxVolRow = await env.DB.prepare(
+        "SELECT COALESCE(MAX(vol), 0) as mv FROM story_volumes"
+      ).first<{ mv: number }>();
+      const nextVol = (maxVolRow?.mv ?? 0) + 1;
+      const authorCount = new Set(finished.map((c) => c.author)).size;
+
+      const meta = await publishStoryVolume(
+        env,
+        nextVol,
+        finished.map((c) => ({ author: c.author, content: c.content }))
+      );
+
+      await env.DB.prepare(
+        `INSERT OR REPLACE INTO story_volumes
+         (vol, title, blurb, summary, next_opening, author_count, chapter_count, chapters_json, published_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(
+          nextVol,
+          meta.title,
+          meta.blurb,
+          meta.summary,
+          meta.nextOpening,
+          authorCount,
+          finished.length,
+          JSON.stringify(finished),
+          Date.now()
+        )
+        .run();
+
+      // 精准按 id <= maxId 清理，避免并发写入的第 51 章被误删
+      await env.DB.prepare("DELETE FROM story_chapters WHERE id <= ?").bind(maxId).run();
+
+      publishedVolume = { vol: nextVol, title: meta.title, blurb: meta.blurb };
+    }
+  }
+
+  return publishedVolume;
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     try {
       const url = new URL(request.url);
 
       // ==========================================
-      // 脑洞 #1：2027 跨年实时同步电子烟花墙（零 D1 限流消耗）
+      // 脑洞 #1：2027 跨年实时同步电子烟花墙
       // ==========================================
       if (url.pathname === "/fireworks" && request.method === "GET") {
         return env.ASSETS.fetch(new URL("/fireworks.html", request.url));
@@ -132,21 +288,17 @@ export default {
       }
 
       // ==========================================
-      // 脑洞 #5：零界面“回邮件就能接龙小说”
+      // 脑洞 #5：零界面“回邮件接龙小说” + 满 50 章结集出版
       // ==========================================
       if (url.pathname === "/story" && request.method === "GET") {
         return env.ASSETS.fetch(new URL("/story.html", request.url));
       }
       if (url.pathname === "/api/story" && request.method === "GET") {
-        await ensureExtraTables(env.DB);
-        const rows = await env.DB.prepare(
-          "SELECT id, author, source, content, created_at FROM story_chapters ORDER BY id ASC LIMIT 1000"
-        ).all();
-        return Response.json({ chapters: rows.results || [] });
+        return Response.json(await getStoryPayload(env.DB));
       }
       if (url.pathname === "/api/story" && request.method === "POST") {
         const ip = request.headers.get("cf-connecting-ip") || "local";
-        const ok = await checkIpRateLimit(env.DB, `story:${ip}`, 20);
+        const ok = await checkIpRateLimit(env.DB, `story:${ip}`, 25);
         if (!ok) return Response.json({ error: "续写太快啦，歇一口气吧" }, { status: 429 });
 
         const body = (await request.json()) as { author?: string; content?: string };
@@ -156,16 +308,9 @@ export default {
           return Response.json({ error: "至少写两个字接着往下编吧～" }, { status: 400 });
         }
 
-        await ensureExtraTables(env.DB);
-        await env.DB.prepare(
-          "INSERT INTO story_chapters (author, source, content, created_at) VALUES (?, 'web', ?, ?)"
-        )
-          .bind(author, content, Date.now())
-          .run();
-        const rows = await env.DB.prepare(
-          "SELECT id, author, source, content, created_at FROM story_chapters ORDER BY id ASC LIMIT 1000"
-        ).all();
-        return Response.json({ ok: true, chapters: rows.results || [] });
+        const publishedVolume = await appendStoryChapterAndMaybePublish(env, author, "web", content);
+        const payload = await getStoryPayload(env.DB);
+        return Response.json({ ok: true, publishedVolume, ...payload });
       }
 
       if (url.pathname === "/api/webhooks/resend-inbound" && request.method === "POST") {
@@ -205,13 +350,8 @@ export default {
               const nick =
                 rawFrom.replace(/<[^>]+>/g, "").replace(/["']/g, "").trim().slice(0, 16) ||
                 "匿名笔友";
-              await ensureExtraTables(env.DB);
-              await env.DB.prepare(
-                "INSERT INTO story_chapters (author, source, content, created_at) VALUES (?, 'email', ?, ?)"
-              )
-                .bind(nick, bodyText, Date.now())
-                .run();
-              console.log("[Inbound Saved]", nick, bodyText.slice(0, 30));
+              const pub = await appendStoryChapterAndMaybePublish(env, nick, "email", bodyText);
+              console.log("[Inbound Saved]", nick, pub ? `Published Vol.${pub.vol}` : "appended");
             }
           } catch (err) {
             console.error("[Inbound Webhook Error]", err);
@@ -505,9 +645,6 @@ export default {
       env.DB.prepare("DELETE FROM email_quota WHERE day < ?").bind(sevenDaysAgoStr),
       env.DB.prepare("DELETE FROM capsules WHERE sent = 1"),
       env.DB.prepare("DELETE FROM firework_subs WHERE created_at < ?").bind(sixtyDaysAgo),
-      env.DB.prepare(
-        "DELETE FROM story_chapters WHERE id NOT IN (SELECT id FROM story_chapters ORDER BY id DESC LIMIT 1000)"
-      ),
     ]);
   },
 } satisfies ExportedHandler<Env>;
