@@ -140,7 +140,7 @@ export default {
       if (url.pathname === "/api/story" && request.method === "GET") {
         await ensureExtraTables(env.DB);
         const rows = await env.DB.prepare(
-          "SELECT id, author, source, content, created_at FROM story_chapters ORDER BY id ASC LIMIT 120"
+          "SELECT id, author, source, content, created_at FROM story_chapters ORDER BY id ASC LIMIT 1000"
         ).all();
         return Response.json({ chapters: rows.results || [] });
       }
@@ -163,7 +163,7 @@ export default {
           .bind(author, content, Date.now())
           .run();
         const rows = await env.DB.prepare(
-          "SELECT id, author, source, content, created_at FROM story_chapters ORDER BY id ASC LIMIT 120"
+          "SELECT id, author, source, content, created_at FROM story_chapters ORDER BY id ASC LIMIT 1000"
         ).all();
         return Response.json({ ok: true, chapters: rows.results || [] });
       }
@@ -506,7 +506,7 @@ export default {
       env.DB.prepare("DELETE FROM capsules WHERE sent = 1"),
       env.DB.prepare("DELETE FROM firework_subs WHERE created_at < ?").bind(sixtyDaysAgo),
       env.DB.prepare(
-        "DELETE FROM story_chapters WHERE id NOT IN (SELECT id FROM story_chapters ORDER BY id DESC LIMIT 120)"
+        "DELETE FROM story_chapters WHERE id NOT IN (SELECT id FROM story_chapters ORDER BY id DESC LIMIT 1000)"
       ),
     ]);
   },
