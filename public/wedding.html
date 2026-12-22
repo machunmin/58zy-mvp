@@ -52,7 +52,7 @@
     let adminPin = localStorage.getItem(`xi_admin_${SLUG}`) || '';
     let giftFilter = '';
     let seatAdminFilter = '';
-    let rsvpFilter = 'all';
+    let rsvpFilter = 'all'; // 'all' | 'yes' | 'diet' | 'no' | 'pending'
 
     function esc(s) {
       return String(s ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
@@ -413,14 +413,54 @@
       const maleYuan = gifts.filter(g => g.side === '男方').reduce((s, g) => s + Number(g.amount_yuan || 0), 0);
       const femaleYuan = gifts.filter(g => g.side === '女方').reduce((s, g) => s + Number(g.amount_yuan || 0), 0);
 
-      const rs = adminData.rsvpSummary || { attendingPeople: 0, attendingGroups: 0, declinedGroups: 0, dietaryCount: 0, suggestedTables: 0 };
+      const rs = adminData.rsvpSummary || {
+        attendingPeople: 0, attendingGroups: 0, declinedGroups: 0,
+        dietaryCount: 0, pendingCount: 0, suggestedTables: 0
+      };
       const allRsvps = adminData.rsvps || [];
-      const filteredRsvps = allRsvps.filter(r => {
-        if (rsvpFilter === 'yes') return Number(r.attending) === 1;
-        if (rsvpFilter === 'no') return Number(r.attending) === 0;
-        if (rsvpFilter === 'diet') return Number(r.attending) === 1 && (r.dietary || '').trim() !== '';
-        return true;
-      });
+      const pendingList = adminData.pendingGuests || [];
+
+      let rsvpBodyHtml = '';
+      if (rsvpFilter === 'pending') {
+        rsvpBodyHtml = pendingList.length ? `
+          <div class="row" style="justify-content:space-between;margin-bottom:8px;">
+            <span class="muted" style="font-size:12px;">以下亲友在座位表中，尚未提交线上回执：</span>
+            <button class="btn btn-ghost btn-sm" style="white-space:nowrap;" onclick="copyPendingNames()">📋 复制名单</button>
+          </div>
+          ${pendingList.map(p => `
+            <div style="padding:8px 0;border-bottom:1px dashed var(--w-border);font-size:13px;" class="row">
+              <div style="flex:1;">
+                <b>${esc(p.guest_name)}</b>
+                <span class="muted" style="font-size:12px;"> · ${esc(p.table_no)}</span>
+              </div>
+              <button class="btn btn-sm" style="padding:4px 10px;font-size:11px;background:#2D6A4F;" data-name="${esc(p.guest_name)}" onclick="quickMarkRsvp(this.dataset.name, true)">✅ 出席</button>
+              <button class="btn btn-ghost btn-sm" style="padding:4px 10px;font-size:11px;" data-name="${esc(p.guest_name)}" onclick="quickMarkRsvp(this.dataset.name, false)">💌 缺席</button>
+            </div>
+          `).join('')}
+        ` : `<p class="muted" style="text-align:center;">🎉 座位表上的亲友已全部确认完毕！</p>`;
+      } else {
+        const filteredRsvps = allRsvps.filter(r => {
+          if (rsvpFilter === 'yes') return Number(r.attending) === 1;
+          if (rsvpFilter === 'no') return Number(r.attending) === 0;
+          if (rsvpFilter === 'diet') return Number(r.attending) === 1 && (r.dietary || '').trim() !== '';
+          return true;
+        });
+        rsvpBodyHtml = filteredRsvps.map(r => `
+          <div style="padding:8px 0;border-bottom:1px dashed var(--w-border);font-size:13px;">
+            <div class="row" style="justify-content:space-between;">
+              <span>
+                <b>${esc(r.guest_name)}</b>
+                ${Number(r.attending) === 1
+                  ? `<span style="color:#2D6A4F;font-weight:600;"> · 出席 ${r.guests_count} 人</span>`
+                  : `<span class="muted"> · 遗憾缺席</span>`}
+                ${r.dietary ? `<span style="color:var(--w-accent);"> [${esc(r.dietary)}]</span>` : ''}
+              </span>
+              <button style="background:none;border:none;color:var(--w-muted);cursor:pointer;" onclick="deleteRsvp(${r.id})">✕</button>
+            </div>
+            ${r.blessing ? `<div class="muted" style="font-size:12px;margin-top:2px;">“${esc(r.blessing)}”</div>` : ''}
+          </div>
+        `).join('') || '<p class="muted" style="text-align:center;">暂无符合条件的回执</p>';
+      }
 
       const ocrHtml = ocrDraft.length ? `
         <div style="margin-top:12px;background:var(--w-bg);padding:12px;border-radius:12px;border:1px solid var(--w-gold);">
@@ -469,33 +509,23 @@
             <span>👥 RSVP 出席统计</span>
             <button class="btn btn-dark btn-sm" onclick="exportRsvpsCsv()">📊 导出回执 CSV</button>
           </div>
-          <div class="row" style="text-align:center;background:var(--w-bg);padding:12px 8px;border-radius:12px;margin-bottom:10px;">
-            <div style="flex:1;"><div class="muted" style="font-size:11px;">确认出席</div><b style="font-size:20px;color:var(--w-accent);">${rs.attendingPeople} 人</b></div>
-            <div style="flex:1;"><div class="muted" style="font-size:11px;">出席组数</div><b>${rs.attendingGroups} 组</b></div>
-            <div style="flex:1;"><div class="muted" style="font-size:11px;">遗憾缺席</div><b>${rs.declinedGroups} 组</b></div>
-            <div style="flex:1;"><div class="muted" style="font-size:11px;">参考桌数</div><b>${rs.suggestedTables} 桌</b></div>
+          <div style="background:var(--w-bg);padding:12px 8px;border-radius:12px;margin-bottom:10px;text-align:center;">
+            <div class="row">
+              <div style="flex:1;"><div class="muted" style="font-size:11px;">确认出席</div><b style="font-size:20px;color:var(--w-accent);">${rs.attendingPeople} 人</b></div>
+              <div style="flex:1;"><div class="muted" style="font-size:11px;">出席组</div><b>${rs.attendingGroups}</b></div>
+              <div style="flex:1;"><div class="muted" style="font-size:11px;">缺席组</div><b>${rs.declinedGroups}</b></div>
+              <div style="flex:1;cursor:pointer;" onclick="rsvpFilter='pending';renderPage();"><div class="muted" style="font-size:11px;">待确认</div><b style="font-size:18px;color:#B08D57;">${rs.pendingCount}</b></div>
+            </div>
+            <div class="muted" style="font-size:11px;margin-top:6px;">按 10 人/桌参考：当前已确认约需 <b>${rs.suggestedTables}</b> 桌</div>
           </div>
-          <div class="row" style="margin-bottom:8px;flex-wrap:wrap;">
+          <div class="row" style="margin-bottom:8px;flex-wrap:wrap;gap:6px;">
             <button class="btn btn-sm ${rsvpFilter==='all'?'':'btn-ghost'}" onclick="rsvpFilter='all';renderPage();">全部(${allRsvps.length})</button>
             <button class="btn btn-sm ${rsvpFilter==='yes'?'':'btn-ghost'}" onclick="rsvpFilter='yes';renderPage();">出席(${rs.attendingGroups})</button>
             <button class="btn btn-sm ${rsvpFilter==='diet'?'':'btn-ghost'}" onclick="rsvpFilter='diet';renderPage();">忌口(${rs.dietaryCount})</button>
             <button class="btn btn-sm ${rsvpFilter==='no'?'':'btn-ghost'}" onclick="rsvpFilter='no';renderPage();">缺席(${rs.declinedGroups})</button>
+            <button class="btn btn-sm ${rsvpFilter==='pending'?'':'btn-ghost'}" onclick="rsvpFilter='pending';renderPage();">⏳ 待确认(${rs.pendingCount})</button>
           </div>
-          ${filteredRsvps.map(r => `
-            <div style="padding:8px 0;border-bottom:1px dashed var(--w-border);font-size:13px;">
-              <div class="row" style="justify-content:space-between;">
-                <span>
-                  <b>${esc(r.guest_name)}</b>
-                  ${Number(r.attending) === 1
-                    ? `<span style="color:#2D6A4F;font-weight:600;"> · 出席 ${r.guests_count} 人</span>`
-                    : `<span class="muted"> · 遗憾缺席</span>`}
-                  ${r.dietary ? `<span style="color:var(--w-accent);"> [${esc(r.dietary)}]</span>` : ''}
-                </span>
-                <button style="background:none;border:none;color:var(--w-muted);cursor:pointer;" onclick="deleteRsvp(${r.id})">✕</button>
-              </div>
-              ${r.blessing ? `<div class="muted" style="font-size:12px;margin-top:2px;">“${esc(r.blessing)}”</div>` : ''}
-            </div>
-          `).join('') || '<p class="muted" style="text-align:center;">暂无符合条件的回执</p>'}
+          ${rsvpBodyHtml}
         </div>
 
         <div class="card sans">
@@ -597,6 +627,35 @@
       }
       await navigator.clipboard.writeText(shareUrl);
       showToast('请柬链接已复制，快发给亲友吧！');
+    }
+
+    async function copyPendingNames() {
+      const list = adminData?.pendingGuests || [];
+      if (!list.length) return;
+      const text = `以下亲友尚未在「${wState.groom} & ${wState.bride}」婚礼手账确认回执：\n${list.map(p => `${p.guest_name}（${p.table_no}）`).join('、')}`;
+      await navigator.clipboard.writeText(text);
+      showToast(`已复制 ${list.length} 位待确认亲友名单！`);
+    }
+
+    async function quickMarkRsvp(name, attending) {
+      let guestsCount = 0;
+      if (attending) {
+        const val = prompt(`代「${name}」登记出席人数（含本人）：`, '1');
+        if (val === null) return;
+        const parsed = Math.floor(Number(val));
+        if (isNaN(parsed) || parsed < 1 || parsed > 20) return alert('请填写 1~20 的整数');
+        guestsCount = parsed;
+      } else {
+        if (!confirm(`确定将「${name}」标记为遗憾缺席（不计入席位）吗？`)) return;
+      }
+      try {
+        await apiFetch('/rsvp', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ guestName: name, attending, guestsCount, dietary: '', blessing: '' })
+        });
+        showToast(attending ? `已标记「${name}」出席 ${guestsCount} 人` : `已标记「${name}」缺席`);
+        await loadAdmin();
+      } catch (err) { alert(err.message); }
     }
 
     async function findSeat() {
