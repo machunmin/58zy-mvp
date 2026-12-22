@@ -484,7 +484,7 @@
           ? '严格落实安全生产治本攻坚三年行动（2024—2026年）收官要求和排污许可监管规定。'
           : audience === 'internal'
             ? '把现场违章、外委队伍和设备隐患盯到人、盯到班组。'
-            : '围绕安全生产治本攻坚三年行动收官任务和绿色合规运行，稳住装置安稳长满优。';
+            : '围绕安全生产治本攻坚三年行动收官任务和绿色合规运行，确保装置安稳长满优运行。';
 
       const intro = `${year}年，${company}紧盯${hText}等装置运行实际，${openingTail}全年发生生产安全事故${val('accidents')}起（死亡${val('deaths')}人、重伤${val('severe')}人、轻伤${val('minor')}人）；${val('fireLeakNote', '未发生火灾爆炸、较大以上泄漏')}；${val('occNote', '未发生新发职业病事件')}${isEhs ? `；环保行政处罚${val('envPenalty')}起` : ''}。${yoyNote ? `${yoyNote}。` : ''}现将全年情况总结如下。`;
 
@@ -824,7 +824,10 @@
             return `<p>${esc(t)}</p>`;
           }).join('');
       } else {
-        bodyHtml = document.getElementById('previewBox').innerHTML.replace(/<mark[^>]*>([\s\S]*?)<\/mark>/g, '$1');
+        bodyHtml = document.getElementById('previewBox').innerHTML
+       .replace(/<mark[^>]*>([\s\S]*?)<\/mark>/g, '$1')
+       .replace(/<table([^>]*)>/gi, '<table$1 style="border-collapse:collapse;width:100%;border:1pt solid #000;">')
+       .replace(/<(th|td)([^>]*)>/gi, '<$1$2 style="border:1pt solid #000;padding:5pt 6pt;text-align:center;">');
       }
       radarHighlight = oldHl;
       if (oldHl) renderPreview();
