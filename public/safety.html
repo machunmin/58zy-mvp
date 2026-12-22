@@ -813,21 +813,36 @@
     function exportWordDoc() {
       const oldHl = radarHighlight; radarHighlight = false;
       renderPreview();
-      let bodyHtml = '';
+      let rawHtml = '';
       if (editMode) {
         const lines = document.getElementById('rawEditor').value.split(/\r?\n/);
-        bodyHtml = `<h1 align="center">${esc(lines[0] || '')}</h1>` +
+        rawHtml = `<p align="center" style="text-align:center;font-family:'黑体','SimHei',sans-serif;font-size:20pt;font-weight:bold;text-indent:0;margin:8pt 0 16pt;">${esc(lines[0] || '')}</p>` +
           lines.slice(1).map(l => {
             const t = l.trim();
             if (!t) return '';
-            if (/^[一二三四五]、/.test(t) || /^附表/.test(t)) return `<h2>${esc(t)}</h2>`;
-            return `<p>${esc(t)}</p>`;
+            if (/^[一二三四五]、/.test(t) || /^附表/.test(t)) {
+              return `<p style="font-family:'黑体','SimHei',sans-serif;font-size:14pt;font-weight:bold;text-indent:0;margin:14pt 0 6pt;">${esc(t)}</p>`;
+            }
+            return `<p style="text-indent:28pt;margin:4pt 0;">${esc(t)}</p>`;
           }).join('');
       } else {
-        bodyHtml = document.getElementById('previewBox').innerHTML
-       .replace(/<mark[^>]*>([\s\S]*?)<\/mark>/g, '$1')
-       .replace(/<table([^>]*)>/gi, '<table$1 style="border-collapse:collapse;width:100%;border:1pt solid #000;">')
-       .replace(/<(th|td)([^>]*)>/gi, '<$1$2 style="border:1pt solid #000;padding:5pt 6pt;text-align:center;">');
+        rawHtml = document.getElementById('previewBox').innerHTML
+          .replace(/<mark[^>]*>([\s\S]*?)<\/mark>/g, '$1')
+          // 手机 WPS 兼容：把 h1/h2/sign-block 全部转成独立的 <p> 段落，彻底避免粘连和落款靠左
+          .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, '<p align="center" style="text-align:center;font-family:\'黑体\',\'SimHei\',sans-serif;font-size:20pt;font-weight:bold;text-indent:0;margin:8pt 0 16pt;">$1</p>')
+          .replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, '<p style="font-family:\'黑体\',\'SimHei\',sans-serif;font-size:14pt;font-weight:bold;text-indent:0;margin:14pt 0 6pt;">$1</p>')
+          .replace(/<div class="sign-block"[^>]*>/gi, '<p style="text-indent:0;margin:14pt 0 0;"></p>')
+          .replace(/<div[^>]*>([\s\S]*?)<\/div>/gi, '<p align="right" style="text-align:right;text-indent:0;margin:3pt 0;">$1</p>')
+          .replace(/<\/div>/gi, '')
+          // 手机 WPS 兼容：去掉 thead/tbody，把 th 转为加粗灰底 td，且不产生重复 style 属性
+          .replace(/<\/?(thead|tbody)[^>]*>/gi, '')
+          .replace(/<table[^>]*>/gi, '<table border="1" cellspacing="0" cellpadding="5" style="border-collapse:collapse;width:100%;border:1pt solid #000;margin:10pt 0;font-size:10.5pt;">')
+          .replace(/<th[^>]*>([\s\S]*?)<\/th>/gi, '<td align="center" style="border:1pt solid #000;background:#F1F5F9;font-weight:bold;padding:5pt 6pt;text-align:center;">$1</td>')
+          .replace(/<td([^>]*)>/gi, (_, attrs) => {
+            const alignMatch = attrs.match(/text-align\s*:\s*(left|right|center)/i);
+            const ta = alignMatch ? alignMatch[1] : 'center';
+            return `<td align="${ta}" style="border:1pt solid #000;padding:5pt 6pt;text-align:${ta};">`;
+          });
       }
       radarHighlight = oldHl;
       if (oldHl) renderPreview();
@@ -840,22 +855,17 @@
           <style>
             @page { size: A4; margin: 2.5cm 2.4cm; }
             body { font-family: "仿宋_GB2312","FangSong","Songti SC",serif; font-size: 14pt; line-height: 1.75; color:#000; }
-            h1 { text-align:center; font-family:"黑体","SimHei",sans-serif; font-size:22pt; font-weight:bold; margin:8pt 0 18pt; }
-            h2 { font-family:"黑体","SimHei",sans-serif; font-size:15pt; font-weight:bold; margin:14pt 0 6pt; }
             p { text-indent:28pt; margin:4pt 0; }
             table { border-collapse:collapse; width:100%; margin:10pt 0; font-size:10.5pt; font-family:"宋体","SimSun",serif; }
-            th, td { border:1px solid #000; padding:5pt 6pt; text-align:center; }
-            th { background:#F1F5F9; font-weight:bold; }
-            .sign-block { text-align:right; margin-top:26pt; font-size:14pt; }
           </style>
-        </head><body>${bodyHtml}</body></html>`;
+        </head><body>${rawHtml}</body></html>`;
 
       const blob = new Blob(['\uFEFF', docHtml], { type: 'application/msword;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url; a.download = `${val('company','XX公司')}${val('year','2026')}年度安环工作总结.doc`; a.click();
       setTimeout(() => URL.revokeObjectURL(url), 2000);
-      showToast('已导出规范排版 Word 公文（标题居中 + 表格完整）');
+      showToast('已导出规范排版 Word 公文（手机WPS/电脑Word全兼容）');
     }
 
     function exportJsonBackup() {
