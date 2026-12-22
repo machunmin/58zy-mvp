@@ -101,7 +101,7 @@
 
   <div class="title-box">
     <h1>🎆 2027 实时同步夜空</h1>
-    <p id="nyeClock">轻触夜空任意处，全球在线旅人同一秒看见你的烟花</p>
+    <p id="nyeClock">轻触夜空无限连放，写愿望点「发射」同步给全球旅人</p>
   </div>
 
   <div class="wish-ticker" id="ticker"></div>
@@ -110,11 +110,11 @@
     <div class="row">
       <input id="nick" placeholder="昵称" style="max-width:96px;" />
       <input id="wish" placeholder="写下你的 2027 愿望..." maxlength="40" />
-      <button class="btn" id="launchBtn" onclick="launchFromBtn()">发射</button>
+      <button class="btn" id="launchBtn" onclick="launchWish()">发射愿望</button>
     </div>
     <div class="sub-row">
-      <span>点夜空可直接指定位置放飞 ✨</span>
-      <button class="link-btn" onclick="subscribeArchive()">📮 预约跨年愿望纪念报</button>
+      <span>点夜空无限连放 ✨ 写愿望点发射全网同步</span>
+      <button class="link-btn" onclick="subscribeArchive()">📮 预约跨年愿望报</button>
     </div>
   </div>
 
@@ -122,7 +122,7 @@
     const canvas = document.getElementById('sky');
     const ctx = canvas.getContext('2d');
     const COLORS = ['#F59E0B', '#FB7185', '#38BDF8', '#A78BFA', '#34D399', '#FDE047'];
-    let W = 0, H = 0;
+    const DEFAULT_WISHES = ['2027 平安顺遂', '2027 好运爆棚', '2027 自由发光', '2027 万事胜意', '2027 暴富暴美'];
     let soundOn = false;
     let audioCtx = null;
 
@@ -136,8 +136,8 @@
     const labels = [];
 
     function resize() {
-      W = canvas.width = window.innerWidth * devicePixelRatio;
-      H = canvas.height = window.innerHeight * devicePixelRatio;
+      canvas.width = window.innerWidth * devicePixelRatio;
+      canvas.height = window.innerHeight * devicePixelRatio;
       canvas.style.width = window.innerWidth + 'px';
       canvas.style.height = window.innerHeight + 'px';
       ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
@@ -150,7 +150,7 @@
       try {
         if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
         if (audioCtx.state === 'suspended') audioCtx.resume();
-        const dur = 0.45;
+        const dur = 0.42;
         const buf = audioCtx.createBuffer(1, audioCtx.sampleRate * dur, audioCtx.sampleRate);
         const data = buf.getChannelData(0);
         for (let i = 0; i < data.length; i++) {
@@ -162,7 +162,7 @@
         filter.type = 'lowpass';
         filter.frequency.value = 520;
         const gain = audioCtx.createGain();
-        gain.gain.value = 0.22;
+        gain.gain.value = 0.2;
         src.connect(filter).connect(gain).connect(audioCtx.destination);
         src.start();
       } catch {}
@@ -188,32 +188,32 @@
       while (box.children.length > 3) box.removeChild(box.firstChild);
     }
 
-    function spawnFirework(fw) {
+    function spawnFirework(fw, customTargetY) {
       const vw = window.innerWidth, vh = window.innerHeight;
       const x = (fw.xRatio || (0.15 + Math.random() * 0.7)) * vw;
-      const targetY = vh * (0.16 + Math.random() * 0.34);
+      const targetY = typeof customTargetY === 'number'
+        ? Math.max(60, Math.min(vh * 0.65, customTargetY))
+        : vh * (0.16 + Math.random() * 0.34);
       rockets.push({
         x, y: vh - 40, targetY,
-        vy: -8 - Math.random() * 3,
+        vy: -9 - Math.random() * 3,
         color: fw.color || COLORS[Math.floor(Math.random() * COLORS.length)],
-        text: `${fw.nick}：${fw.wish}`
+        text: fw.wish ? `${fw.nick}：${fw.wish}` : ''
       });
     }
 
     function explode(x, y, color, text) {
       playBoom();
-      const count = 64;
+      const count = text ? 72 : 48;
       for (let i = 0; i < count; i++) {
         const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.12;
-        const speed = 1.6 + Math.random() * 4.4;
+        const speed = (text ? 1.8 : 1.3) + Math.random() * (text ? 4.8 : 3.6);
         particles.push({
           x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
-          color, alpha: 1, decay: 0.012 + Math.random() * 0.012, size: 1.8 + Math.random() * 1.8
+          color, alpha: 1, decay: 0.012 + Math.random() * 0.013, size: 1.8 + Math.random() * 1.8
         });
       }
-      if (text) {
-        labels.push({ x, y: y - 10, text, color, alpha: 1 });
-      }
+      if (text) labels.push({ x, y: y - 10, text, color, alpha: 1 });
     }
 
     function loop() {
@@ -276,7 +276,6 @@
     }
     loop();
 
-    // 跨年倒计时
     const nyeTarget = new Date('2027-01-01T00:00:00+08:00').getTime();
     setInterval(() => {
       const diff = nyeTarget - Date.now();
@@ -286,23 +285,34 @@
         const h = String(Math.floor((diff % 86400000) / 3600000)).padStart(2, '0');
         const m = String(Math.floor((diff % 3600000) / 60000)).padStart(2, '0');
         const s = String(Math.floor((diff % 60000) / 1000)).padStart(2, '0');
-        el.textContent = `距 2027 年还有 ${d} 天 ${h}:${m}:${s} · 轻触夜空发射实时同步烟花`;
+        el.textContent = `距 2027 年还有 ${d} 天 ${h}:${m}:${s} · 轻触夜空无限连放，发射愿望全网同步`;
       } else {
-        el.textContent = '🎉 2027 新年快乐！轻触夜空放飞新年愿望';
+        el.textContent = '🎉 2027 新年快乐！轻触夜空放飞无限烟花';
       }
     }, 1000);
 
     const savedNick = localStorage.getItem('zy58_nick');
     if (savedNick) document.getElementById('nick').value = savedNick;
 
-    async function fire(xRatio) {
+    // 任意点击夜空：纯本地零延迟无限连放（0 消耗 D1 与 Worker 额度）
+    canvas.addEventListener('click', (e) => {
+      const xRatio = Math.max(0.06, Math.min(0.94, e.clientX / window.innerWidth));
+      const color = COLORS[Math.floor(Math.random() * COLORS.length)];
+      spawnFirework({ xRatio, color, wish: '' }, e.clientY);
+    });
+
+    // 点击“发射愿望”或按回车：全网 WebSocket 同步 + 入愿望墙
+    async function launchWish() {
       const nick = (document.getElementById('nick').value || '匿名旅人').trim();
       const wishInput = document.getElementById('wish');
-      const wish = (wishInput.value || '2027 自由发光').trim();
+      const wish = wishInput.value.trim() || DEFAULT_WISHES[Math.floor(Math.random() * DEFAULT_WISHES.length)];
       localStorage.setItem('zy58_nick', nick);
       const color = COLORS[Math.floor(Math.random() * COLORS.length)];
+      const xRatio = 0.16 + Math.random() * 0.68;
+
       const btn = document.getElementById('launchBtn');
       btn.disabled = true;
+      btn.textContent = '升空中...';
       try {
         const res = await fetch('/api/fireworks/launch', {
           method: 'POST', headers: { 'content-type': 'application/json' },
@@ -315,15 +325,15 @@
           wishInput.value = '';
         }
       } finally {
-        btn.disabled = false;
+        setTimeout(() => {
+          btn.disabled = false;
+          btn.textContent = '发射愿望';
+        }, 1200);
       }
     }
 
-    function launchFromBtn() { fire(0.18 + Math.random() * 0.64); }
-
-    canvas.addEventListener('click', (e) => {
-      const xRatio = Math.max(0.08, Math.min(0.92, e.clientX / window.innerWidth));
-      fire(xRatio);
+    document.getElementById('wish').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !document.getElementById('launchBtn').disabled) launchWish();
     });
 
     async function subscribeArchive() {
