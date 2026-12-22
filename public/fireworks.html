@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>2027 跨年实时烟花墙 · 58ZY</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100dvh; overflow: hidden;
+      background: radial-gradient(ellipse at bottom, #1B1D3B 0%, #090A16 65%, #05050B 100%);
+      color: #F8FAFC;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+    }
+    canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; }
+    .hud-top {
+      position: fixed; top: 14px; left: 14px; right: 14px; z-index: 10;
+      display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;
+      pointer-events: none;
+    }
+    .pill {
+      pointer-events: auto;
+      background: rgba(15, 23, 42, 0.58);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 999px;
+      padding: 6px 12px; font-size: 12px; color: #F8FAFC;
+      text-decoration: none; display: inline-flex; align-items: center; gap: 6px;
+    }
+    .dot {
+      width: 7px; height: 7px; border-radius: 50%; background: #34D399;
+      box-shadow: 0 0 8px #34D399;
+    }
+    .title-box {
+      position: fixed; top: 64px; left: 0; right: 0; text-align: center;
+      pointer-events: none; z-index: 5; padding: 0 16px;
+    }
+    .title-box h1 {
+      margin: 0; font-size: 24px; letter-spacing: 2px;
+      font-family: Georgia, "Songti SC", serif;
+      text-shadow: 0 0 24px rgba(245, 158, 11, 0.45);
+    }
+    .title-box p { margin: 6px 0 0; font-size: 12px; color: rgba(248,250,252,0.72); }
+    .wish-ticker {
+      position: fixed; bottom: 138px; left: 14px; right: 14px; z-index: 8;
+      display: flex; flex-direction: column; gap: 6px; pointer-events: none;
+      max-width: 460px; margin: 0 auto;
+    }
+    .wish-item {
+      align-self: flex-start;
+      background: rgba(15, 23, 42, 0.55);
+      backdrop-filter: blur(6px);
+      border-left: 3px solid #F59E0B;
+      padding: 5px 10px; border-radius: 6px; font-size: 12px;
+      animation: fadeSlide 0.4s ease;
+    }
+    @keyframes fadeSlide {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .panel {
+      position: fixed; bottom: 14px; left: 12px; right: 12px; z-index: 12;
+      max-width: 520px; margin: 0 auto;
+      background: rgba(15, 23, 42, 0.72);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 18px; padding: 12px;
+    }
+    .row { display: flex; gap: 8px; align-items: center; }
+    input {
+      background: rgba(255, 255, 255, 0.1);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 10px; padding: 9px 10px; color: #fff;
+      font-size: 14px; outline: none; width: 100%;
+    }
+    input::placeholder { color: rgba(255, 255, 255, 0.5); }
+    .btn {
+      background: linear-gradient(135deg, #F59E0B, #FB7185);
+      color: #fff; border: none; border-radius: 999px;
+      padding: 9px 16px; font-weight: 700; font-size: 13px;
+      cursor: pointer; white-space: nowrap;
+    }
+    .btn:disabled { opacity: 0.6; }
+    .sub-row {
+      margin-top: 8px; font-size: 11px; color: rgba(255,255,255,0.68);
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    }
+    .link-btn { color: #FCD34D; background: none; border: none; cursor: pointer; font-size: 11px; padding: 0; }
+  </style>
+</head>
+<body>
+  <canvas id="sky"></canvas>
+
+  <div class="hud-top">
+    <a class="pill" href="/">← 返回造梦机</a>
+    <div class="row">
+      <button class="pill" id="soundBtn" onclick="toggleSound()">🔇 音效关</button>
+      <div class="pill"><span class="dot"></span> <span id="onlineText">1 人同看</span></div>
+    </div>
+  </div>
+
+  <div class="title-box">
+    <h1>🎆 2027 实时同步夜空</h1>
+    <p id="nyeClock">轻触夜空任意处，全球在线旅人同一秒看见你的烟花</p>
+  </div>
+
+  <div class="wish-ticker" id="ticker"></div>
+
+  <div class="panel">
+    <div class="row">
+      <input id="nick" placeholder="昵称" style="max-width:96px;" />
+      <input id="wish" placeholder="写下你的 2027 愿望..." maxlength="40" />
+      <button class="btn" id="launchBtn" onclick="launchFromBtn()">发射</button>
+    </div>
+    <div class="sub-row">
+      <span>点夜空可直接指定位置放飞 ✨</span>
+      <button class="link-btn" onclick="subscribeArchive()">📮 预约跨年愿望纪念报</button>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('sky');
+    const ctx = canvas.getContext('2d');
+    const COLORS = ['#F59E0B', '#FB7185', '#38BDF8', '#A78BFA', '#34D399', '#FDE047'];
+    let W = 0, H = 0;
+    let soundOn = false;
+    let audioCtx = null;
+
+    const stars = Array.from({ length: 110 }, () => ({
+      x: Math.random(), y: Math.random() * 0.85,
+      r: Math.random() * 1.4 + 0.3, a: Math.random() * 0.8 + 0.2,
+      tw: Math.random() * 0.02 + 0.005
+    }));
+    const rockets = [];
+    const particles = [];
+    const labels = [];
+
+    function resize() {
+      W = canvas.width = window.innerWidth * devicePixelRatio;
+      H = canvas.height = window.innerHeight * devicePixelRatio;
+      canvas.style.width = window.innerWidth + 'px';
+      canvas.style.height = window.innerHeight + 'px';
+      ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    function playBoom() {
+      if (!soundOn) return;
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const dur = 0.45;
+        const buf = audioCtx.createBuffer(1, audioCtx.sampleRate * dur, audioCtx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < data.length; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / data.length, 2.4);
+        }
+        const src = audioCtx.createBufferSource();
+        src.buffer = buf;
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = 520;
+        const gain = audioCtx.createGain();
+        gain.gain.value = 0.22;
+        src.connect(filter).connect(gain).connect(audioCtx.destination);
+        src.start();
+      } catch {}
+    }
+
+    function toggleSound() {
+      soundOn = !soundOn;
+      document.getElementById('soundBtn').textContent = soundOn ? '🔊 音效开' : '🔇 音效关';
+      if (soundOn) playBoom();
+    }
+
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    }
+
+    function pushWishTicker(fw) {
+      const box = document.getElementById('ticker');
+      const div = document.createElement('div');
+      div.className = 'wish-item';
+      div.style.borderLeftColor = fw.color || '#F59E0B';
+      div.innerHTML = `<b style="color:${esc(fw.color)}">${esc(fw.nick)}</b>：${esc(fw.wish)}`;
+      box.appendChild(div);
+      while (box.children.length > 3) box.removeChild(box.firstChild);
+    }
+
+    function spawnFirework(fw) {
+      const vw = window.innerWidth, vh = window.innerHeight;
+      const x = (fw.xRatio || (0.15 + Math.random() * 0.7)) * vw;
+      const targetY = vh * (0.16 + Math.random() * 0.34);
+      rockets.push({
+        x, y: vh - 40, targetY,
+        vy: -8 - Math.random() * 3,
+        color: fw.color || COLORS[Math.floor(Math.random() * COLORS.length)],
+        text: `${fw.nick}：${fw.wish}`
+      });
+    }
+
+    function explode(x, y, color, text) {
+      playBoom();
+      const count = 64;
+      for (let i = 0; i < count; i++) {
+        const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.12;
+        const speed = 1.6 + Math.random() * 4.4;
+        particles.push({
+          x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+          color, alpha: 1, decay: 0.012 + Math.random() * 0.012, size: 1.8 + Math.random() * 1.8
+        });
+      }
+      if (text) {
+        labels.push({ x, y: y - 10, text, color, alpha: 1 });
+      }
+    }
+
+    function loop() {
+      const vw = window.innerWidth, vh = window.innerHeight;
+      ctx.fillStyle = 'rgba(7, 8, 19, 0.22)';
+      ctx.fillRect(0, 0, vw, vh);
+
+      for (const s of stars) {
+        s.a += s.tw;
+        if (s.a > 1 || s.a < 0.2) s.tw *= -1;
+        ctx.fillStyle = `rgba(255,255,255,${s.a.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(s.x * vw, s.y * vh, s.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      for (let i = rockets.length - 1; i >= 0; i--) {
+        const r = rockets[i];
+        r.y += r.vy;
+        r.vy *= 0.985;
+        ctx.fillStyle = r.color;
+        ctx.beginPath();
+        ctx.arc(r.x, r.y, 3, 0, Math.PI * 2);
+        ctx.fill();
+        if (r.y <= r.targetY || r.vy > -1.2) {
+          explode(r.x, r.y, r.color, r.text);
+          rockets.splice(i, 1);
+        }
+      }
+
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += 0.055;
+        p.vx *= 0.985;
+        p.alpha -= p.decay;
+        if (p.alpha <= 0) { particles.splice(i, 1); continue; }
+        ctx.globalAlpha = p.alpha;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      ctx.font = 'bold 14px -apple-system, "PingFang SC", sans-serif';
+      ctx.textAlign = 'center';
+      for (let i = labels.length - 1; i >= 0; i--) {
+        const lb = labels[i];
+        lb.y -= 0.35;
+        lb.alpha -= 0.008;
+        if (lb.alpha <= 0) { labels.splice(i, 1); continue; }
+        ctx.globalAlpha = lb.alpha;
+        ctx.fillStyle = '#fff';
+        ctx.fillText(lb.text, Math.max(90, Math.min(vw - 90, lb.x)), lb.y);
+      }
+      ctx.globalAlpha = 1;
+      requestAnimationFrame(loop);
+    }
+    loop();
+
+    // 跨年倒计时
+    const nyeTarget = new Date('2027-01-01T00:00:00+08:00').getTime();
+    setInterval(() => {
+      const diff = nyeTarget - Date.now();
+      const el = document.getElementById('nyeClock');
+      if (diff > 0) {
+        const d = Math.floor(diff / 86400000);
+        const h = String(Math.floor((diff % 86400000) / 3600000)).padStart(2, '0');
+        const m = String(Math.floor((diff % 3600000) / 60000)).padStart(2, '0');
+        const s = String(Math.floor((diff % 60000) / 1000)).padStart(2, '0');
+        el.textContent = `距 2027 年还有 ${d} 天 ${h}:${m}:${s} · 轻触夜空发射实时同步烟花`;
+      } else {
+        el.textContent = '🎉 2027 新年快乐！轻触夜空放飞新年愿望';
+      }
+    }, 1000);
+
+    const savedNick = localStorage.getItem('zy58_nick');
+    if (savedNick) document.getElementById('nick').value = savedNick;
+
+    async function fire(xRatio) {
+      const nick = (document.getElementById('nick').value || '匿名旅人').trim();
+      const wishInput = document.getElementById('wish');
+      const wish = (wishInput.value || '2027 自由发光').trim();
+      localStorage.setItem('zy58_nick', nick);
+      const color = COLORS[Math.floor(Math.random() * COLORS.length)];
+      const btn = document.getElementById('launchBtn');
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/fireworks/launch', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ nick, wish, color, xRatio })
+        });
+        if (!res.ok) {
+          const d = await res.json().catch(() => ({}));
+          alert(d.error || '发射失败');
+        } else {
+          wishInput.value = '';
+        }
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function launchFromBtn() { fire(0.18 + Math.random() * 0.64); }
+
+    canvas.addEventListener('click', (e) => {
+      const xRatio = Math.max(0.08, Math.min(0.92, e.clientX / window.innerWidth));
+      fire(xRatio);
+    });
+
+    async function subscribeArchive() {
+      const email = prompt('留下邮箱，跨年结束后我们将把这片夜空的愿望档案寄给你：');
+      if (!email) return;
+      const res = await fetch('/api/fireworks/subscribe', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: email.trim() })
+      });
+      alert(res.ok ? '📮 预约成功！2027 夜空愿望档案已为你留座' : '请检查邮箱格式');
+    }
+
+    function connectWs() {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(`${proto}//${location.host}/api/fireworks/ws`);
+      ws.onmessage = (ev) => {
+        const msg = JSON.parse(ev.data);
+        if (typeof msg.onlineCount === 'number') {
+          document.getElementById('onlineText').textContent = `${Math.max(1, msg.onlineCount)} 人同看`;
+        }
+        if (msg.type === 'init' && Array.isArray(msg.wishes)) {
+          msg.wishes.slice(-3).forEach(pushWishTicker);
+          if (msg.wishes.length) {
+            msg.wishes.slice(-2).forEach((w, idx) => setTimeout(() => spawnFirework(w), idx * 500));
+          } else {
+            setTimeout(() => spawnFirework({ nick: '58ZY', wish: '2027 欢迎你', color: '#F59E0B', xRatio: 0.5 }), 400);
+          }
+        }
+        if (msg.type === 'launch' && msg.firework) {
+          spawnFirework(msg.firework);
+          pushWishTicker(msg.firework);
+        }
+      };
+      ws.onclose = () => setTimeout(connectWs, 3000);
+    }
+    connectWs();
+  </script>
+</body>
+</html>
