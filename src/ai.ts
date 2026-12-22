@@ -527,3 +527,51 @@ export async function publishStoryVolume(
     nextOpening: "清晨第一班地铁准时进站，车门打开时，座椅上静静躺着一只还在滴滴作响的旧怀表……",
   };
 }
+// ==========================================================
+// 5. 婚礼专用：Gemini 视觉识别“手写红纸礼簿”批量转结构化表格（支持中文大写数字！）
+// ==========================================================
+export interface GiftOcrRow {
+  name: string;
+  amount: number;
+  note: string;
+}
+
+export async function parseGiftBookImage(
+  env: AiEnv,
+  imageDataUrl: string
+): Promise<GiftOcrRow[]> {
+  const prompt = `你是专业的中国婚礼礼簿整理员。请仔细识别这张手写礼簿照片（可能是红纸竖排或横排，金额可能为中文大写如“壹仟元整”“陆佰圆”或阿拉伯数字）。
+提取每一条清晰的礼金记录，仅输出严格 JSON（不要输出其他解释）：
+{
+  "entries": [
+    {"name": "宾客姓名", "amount": 1000, "note": "备注如同事/表哥，没有就留空"}
+  ]
+}
+只输出能看清姓名和大于 0 金额的条目。`;
+
+  const raw = await callGemini(env.GEMINI_API_KEY, prompt, imageDataUrl, 12000);
+  if (!raw) return [];
+  const parsed = cleanAndParseJson<{ entries?: Array<{ name?: string; amount?: number; note?: string }> }>(raw);
+  if (!Array.isArray(parsed?.entries)) return [];
+
+  return parsed.entries
+    .filter((e) => e?.name && typeof e.amount === "number" && e.amount > 0 && e.amount < 1_000_000)
+    .slice(0, 60)
+    .map((e) => ({
+      name: String(e.name).trim().slice(0, 16),
+      amount: Math.round(Number(e.amount) * 100) / 100,
+      note: String(e.note || "").trim().slice(0, 24),
+    }));
+}
+
+// 6. 婚礼专用：宾客拍立得温柔题字（克制、深情、不搞恶搞毒舌）
+export async function captionWeddingPhoto(
+  env: AiEnv,
+  imageDataUrl: string,
+  coupleTitle: string
+): Promise<string> {
+  const prompt = `这是一张在「${coupleTitle}」婚礼现场由宾客拍下的抓拍照片。请根据画面内容，写一句温润、克制、电影感十足的拍立得题字（不超过18个汉字，不带引号和话题标签）。`;
+  const raw = await callGemini(env.GEMINI_API_KEY, prompt, imageDataUrl, 5000);
+  if (!raw) return "";
+  return raw.replace(/["'“”#\n]/g, "").trim().slice(0, 24);
+}
