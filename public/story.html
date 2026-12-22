@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>58小时接龙小说 · 58ZY</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="wrap">
+    <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+      <a class="chip" style="text-decoration:none;" href="/">← 返回造梦机</a>
+      <button class="chip" onclick="loadStory()">🔄 刷新章节</button>
+    </div>
+
+    <span class="badge">📮 INBOUND EMAIL NOVEL</span>
+    <h1 class="serif">58 小时漂流瓶<br/>接龙短篇小说</h1>
+    <p class="sub">这是一本由所有经过的陌生人共同写下的短篇小说。既可以直接在下方续写，也可以通过 <b>Resend Inbound 邮件回复</b> 自动追加进正文。</p>
+
+    <div class="card ai-box" style="font-size:13px;">
+      <div style="font-weight:700;margin-bottom:4px;">📧 零界面玩法：直接发邮件续写</div>
+      <div class="muted">只需往你在 Resend 后台绑定了 Webhook（指向 <code>/api/webhooks/resend-inbound</code>）的收件地址发一封纯文本邮件，几秒后你的段落就会带着「📮 邮件投递」徽章自动出现在下面！</div>
+    </div>
+
+    <div class="card" id="chaptersBox">
+      <p class="muted" style="text-align:center;">正在翻开书页...</p>
+    </div>
+
+    <form id="storyForm" class="card">
+      <div style="font-weight:700;font-size:14px;margin-bottom:8px;">✍️ 在网页上续写下一段</div>
+      <input id="author" placeholder="署名（选填，默认神秘写手）" style="margin-bottom:8px;" />
+      <textarea id="content" rows="3" placeholder="接着上一段往下编，限 400 字..." maxlength="400" required></textarea>
+      <button class="btn btn-accent" id="submitBtn" type="submit">落笔并追加章节</button>
+    </form>
+  </div>
+
+  <script>
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    }
+
+    function renderChapters(list) {
+      const box = document.getElementById('chaptersBox');
+      if (!list || !list.length) {
+        box.innerHTML = `
+          <div class="serif" style="line-height:1.9;font-size:16px;">
+            <p class="muted" style="margin:0 0 8px;">序章 · 系统引子</p>
+            <p style="margin:0;">凌晨两点，便利店的自动门突然开了一次，但门外没有风，也没有人，只有地上躺着一张写着「2027」的旧车票……</p>
+          </div>`;
+        return;
+      }
+      box.innerHTML = list.map((c, idx) => `
+        <div class="moment">
+          <div class="moment-meta">
+            <span>
+              <b class="mono">#${String(idx + 1).padStart(2, '0')}</b> · <b>${esc(c.author)}</b>
+              <span class="chip" style="padding:1px 7px;font-size:10px;margin-left:4px;">${c.source === 'email' ? '📮 邮件投递' : '🌐 网页续写'}</span>
+            </span>
+            <span>${new Date(c.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+          </div>
+          <div class="serif" style="font-size:16px;line-height:1.85;margin-top:6px;">${esc(c.content)}</div>
+        </div>
+      `).join('');
+    }
+
+    async function loadStory() {
+      try {
+        const res = await fetch('/api/story');
+        const data = await res.json();
+        renderChapters(data.chapters);
+      } catch {}
+    }
+
+    const savedNick = localStorage.getItem('zy58_nick');
+    if (savedNick) document.getElementById('author').value = savedNick;
+
+    document.getElementById('storyForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('submitBtn');
+      const author = document.getElementById('author').value.trim();
+      const content = document.getElementById('content').value.trim();
+      if (author) localStorage.setItem('zy58_nick', author);
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/story', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ author, content })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || '提交失败');
+        document.getElementById('content').value = '';
+        renderChapters(data.chapters);
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    loadStory();
+  </script>
+</body>
+</html>
