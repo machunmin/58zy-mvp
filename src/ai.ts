@@ -578,53 +578,44 @@ export async function captionWeddingPhoto(
 // ==========================================================
 // 7. 化工安环总结专用：从零散台账/微信汇报文本中提取结构化数字（不编造）
 // ==========================================================
+// ==========================================================
+// 7. 化工安环总结 V2：从零散台账提取安全 + 环保 + 奖惩 + 治本攻坚数据（绝不编造）
+// ==========================================================
 export async function extractSafetyMetrics(
   env: AiEnv,
   rawText: string
 ): Promise<Record<string, string | number>> {
-  const system = `你是化工企业安环部台账整理员。请从用户粘贴的零散文字中提取明确提到的年度安全数据。
-仅输出严格 JSON（没提到的字段请不要编造，直接省略该字段或填 ""）：
+  const system = `你是干了15年一体化化工企业（氯碱/PVC/粘胶/甲醇/热电）安环科长的台账整理员。
+请从用户粘贴的零散汇报/Excel文字中提取明确提到的年度安全环保数据。
+仅输出严格 JSON（没提到的字段请直接省略，严禁编造数字）：
 {
   "company": "公司简称",
   "year": "2026",
-  "accidents": 数字,
-  "deaths": 数字,
-  "severe": 数字,
-  "minor": 数字,
-  "respItems": 数字,
-  "respSigned": 数字,
-  "respChecks": 数字,
-  "committeeMtgs": 数字,
-  "regularMtgs": 数字,
-  "majorIssues": 数字,
-  "riskTotal": 数字,
-  "riskMajor": 数字,
-  "riskLarger": 数字,
-  "inspectCount": 数字,
-  "hazardFound": 数字,
-  "hazardFixed": 数字,
-  "interlockChecks": 数字,
-  "permitCount": 数字,
-  "violationCount": 数字,
-  "permitRate": "数字不带%",
-  "contractorCount": 数字,
-  "contractorTrained": 数字,
-  "contractorViolations": 数字,
-  "contractorRemoved": 数字,
-  "trainSessions": 数字,
-  "trainPeople": 数字,
-  "certRate": "数字不带%",
-  "planItems": 数字,
-  "drillCount": 数字,
-  "ppeItems": 数字,
-  "healthChecks": 数字,
-  "fireRate": "数字不带%",
-  "investWan": 数字,
-  "techProjects": 数字,
-  "realCase": "最典型的一件真实违章/整改事件原话",
-  "realPain": "今年没彻底根治的真问题原话"
+  "deptAlias": "分厂或部门简称",
+  "accidents": 数字, "deaths": 数字, "severe": 数字, "minor": 数字,
+  "investTarget": 数字, "investWan": 数字, "feeExtractRate": "如 100%",
+  "respItems": 数字, "respSigned": 数字, "respChecks": 数字,
+  "committeeMtgs": 数字, "regularMtgs": 数字, "majorIssues": 数字,
+  "riskTotal": 数字, "riskMajor": 数字, "riskLarger": 数字,
+  "inspectCount": 数字, "hazardFound": 数字, "hazardFixed": 数字,
+  "majorHazardFound": 数字, "majorHazardFixed": 数字,
+  "baobaoRate": "数字不带%", "doubleCtrlRate": "数字不带%",
+  "interlockChecks": 数字, "specialEquipRate": "数字不带%",
+  "permitCount": 数字, "violationCount": 数字, "permitRate": "数字不带%",
+  "contractorCount": 数字, "contractorTrained": 数字,
+  "contractorViolations": 数字, "contractorRemoved": 数字,
+  "fineWan": 数字, "rewardWan": 数字, "redFlagTeams": 数字,
+  "trainSessions": 数字, "trainPeople": 数字, "certRate": "数字不带%",
+  "planItems": 数字, "drillCount": 数字, "ppeItems": 数字,
+  "healthChecks": 数字, "fireRate": "数字不带%", "fireFixes": 数字,
+  "techProjects": 数字, "actionDone": 数字, "actionTotal": 数字,
+  "envPenalty": 数字, "cemsRate": "数字不带%", "waterRate": "数字不带%",
+  "wasteTons": 数字, "carbideSlagRate": "数字不带%", "envComplaint": 数字,
+  "realCase": "最典型违章/抢修真事原话",
+  "realPain": "今年没彻底根治的硬骨头原话",
+  "yoyHazard": "隐患同比变化如 同比下降12%"
 }`;
-  const user = rawText.slice(0, 3500);
+  const user = rawText.slice(0, 4000);
 
   const attempts: Array<() => Promise<string | null>> = [
     () =>
@@ -634,8 +625,8 @@ export async function extractSafetyMetrics(
         "glm-4-flash-250414",
         system,
         user,
-        700,
-        9000
+        900,
+        9500
       ),
     () =>
       callOpenAICompat(
@@ -644,10 +635,10 @@ export async function extractSafetyMetrics(
         "qwen/qwen3.8-27b",
         system,
         user,
-        700,
-        8000
+        900,
+        8500
       ),
-    () => callGemini(env.GEMINI_API_KEY, `${system}\n\n原始台账：\n${user}`, undefined, 9000),
+    () => callGemini(env.GEMINI_API_KEY, `${system}\n\n原始台账：\n${user}`, undefined, 9500),
     () =>
       callOpenAICompat(
         "https://api.deepseek.com/chat/completions",
@@ -655,10 +646,10 @@ export async function extractSafetyMetrics(
         "deepseek-flash",
         system,
         user,
-        700,
-        9000
+        900,
+        9500
       ),
-    () => callWorkersAi(env, system, user, 650),
+    () => callWorkersAi(env, system, user, 800),
   ];
 
   for (const run of attempts) {
@@ -671,32 +662,43 @@ export async function extractSafetyMetrics(
 }
 
 // ==========================================================
-// 8. 化工安环总结专用：老安环科长口吻改写（强力去 AI 味黑名单 + 绝不编数字）
+// 8. 化工安环总结 V2：老安环科长去 AI 味改写（支持汇报口径与黑名单）
 // ==========================================================
 export async function rewriteSafetyReport(
   env: AiEnv,
-  mode: "ppt" | "speech" | "polish",
-  draftText: string
+  mode: "ppt" | "speech" | "polish" | "problem",
+  draftText: string,
+  audience = "group"
 ): Promise<string> {
+  const audienceHint =
+    audience === "reg"
+      ? "报送对象是属地应急管理局/生态环境局，用语需严谨规范、紧扣法规标准和治本攻坚三年行动收官验收。"
+      : audience === "internal"
+        ? "汇报对象是内部安委会及各分厂班组长，少客套、直戳痛点、点明考核罚款和红黑旗导向。"
+        : "汇报对象是集团公司领导及总工，突出数据对比、重大风险稳控、环保达标、费用合规和明年硬任务节点。";
+
   const modeRule =
     mode === "ppt"
-      ? `将草稿提炼成一份适合安委会年终汇报的 8~10 页 PPT 提纲。每页格式为：
-【第X页｜页面标题】
-- 数据/要点（每条不超过28字，直接摆数字和事实，不要套话）`
+      ? `提炼成 8~10 页年终安环汇报 PPT 提纲，每页格式：
+【第X页｜标题】
+- 核心数据/具体事（每条<=28字，不准写空洞口号）`
       : mode === "speech"
-        ? `将草稿改写成一份 3 分钟左右（约 700~900 字）的安全总监/分管副总年终大会口语发言稿。要求：像一个跑了十几年化工车间的老安环在台上脱稿说话，朴实、直白、有底气，讲清今年踩过的坑和明年怎么盯，不要喊空口号。`
-        : `将草稿做轻量“去 AI 味/老科长润色”：保留全部原有事实与数字和章节结构，删掉多余修饰词，把长句拆成干脆的动宾短句，更像人手敲出来的现场工作总结。`;
+        ? `改写成 3 分钟（约 750~900 字）老安环科长/安全总监年终大会口语发言稿。像跑了十几年车间的老现场人员脱稿说话，有数字、有具体踩过的坑、有明年要盯死的硬账，别端着也别喊口号。`
+        : mode === "problem"
+          ? `只重写「存在的主要问题」和「2027年重点工作打算」两部分。要求问题具体到装置/作业/承包商/环保薄弱环节，不做表面文章；明年打算与问题一一对应，直接写动作与考核节点。`
+          : `对全文做“去 AI 味/老科长润色”：保留全部原有数据、表格事实与章节结构，砍掉虚浮形容词，把长句拆成干脆利落的动宾短句。`;
 
-  const system = `你是在氯碱/化工企业干了15年安环科长的老手。
+  const system = `你是在大型氯碱/PVC/粘胶/甲醇/热电一体化企业干了15年安环科长的老手。
+${audienceHint}
 任务：${modeRule}
 
-必须遵守的写作铁律：
-1. 绝对禁止使用这些“AI 味/空话套话”词：赋能、抓手、闭环生态、显著提升、全面深化、筑牢防线、行稳致远、切实、抓铁有痕、久久为功、值得注意的是、总而言之、综上所述、不仅……而且……、全方位、多维度、深刻认识到、持续发力。
-2. 严禁虚构草稿里没有的任何数字、金额、事故数或事件；草稿写“XX”的地方保留“XX”。
-3. 少用对仗排比和华丽形容词，直接写“做了什么事、查出什么问题、怎么改的、还剩什么硬骨头”。
-4. 直接输出成稿正文，不要加任何开头寒暄（如“好的，以下是……”）或结尾说明。`;
+写作铁律（违者重罚）：
+1. 严禁出现以下“AI 味/套话”词汇：赋能、抓手、闭环生态、显著提升、全面深化、筑牢防线、行稳致远、切实、抓铁有痕、久久为功、值得注意的是、总而言之、综上所述、不仅……而且……、全方位、多维度、深刻认识到、持续发力、有力推动、有机结合、提质增效、固本强基、协同发力、稳步推进、不断深化、保驾护航、坚实基础、再上新台阶。
+2. 绝对禁止编造草稿里没有的数字、金额、日期或事故；原稿写“XX”的地方继续留“XX”。
+3. 少用对仗排比，允许长短句交错，直接讲“做了啥、查出啥、罚了多少、改到哪一步、还卡在哪儿”。
+4. 直接输出正文，不要写“好的”“以下是”之类的开场白。`;
 
-  const user = draftText.slice(0, 5000);
+  const user = draftText.slice(0, 5500);
 
   const attempts: Array<() => Promise<string | null>> = [
     () =>
@@ -706,8 +708,8 @@ export async function rewriteSafetyReport(
         "deepseek-flash",
         system,
         user,
-        1400,
-        14000
+        1600,
+        15000
       ),
     () =>
       callOpenAICompat(
@@ -716,8 +718,8 @@ export async function rewriteSafetyReport(
         "GLM-4.7-Flash",
         system,
         user,
-        1400,
-        13000
+        1600,
+        14000
       ),
     () =>
       callOpenAICompat(
@@ -726,11 +728,11 @@ export async function rewriteSafetyReport(
         "qwen/qwen3.8-27b",
         system,
         user,
-        1400,
-        10000
+        1600,
+        11000
       ),
-    () => callGemini(env.GEMINI_API_KEY, `${system}\n\n原稿：\n${user}`, undefined, 12000),
-    () => callWorkersAi(env, system, user, 1200),
+    () => callGemini(env.GEMINI_API_KEY, `${system}\n\n原稿：\n${user}`, undefined, 13000),
+    () => callWorkersAi(env, system, user, 1400),
   ];
 
   for (const run of attempts) {
