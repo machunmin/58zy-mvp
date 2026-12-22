@@ -15,6 +15,10 @@ function escapeHtml(str: string): string {
     .replace(/'/g, "&#39;");
 }
 
+function stripSpaces(str: string): string {
+  return str.replace(/[\s\u3000]+/g, "");
+}
+
 export async function ensureWeddingTables(db: D1Database) {
   await db.batch([
     db.prepare(
@@ -93,7 +97,6 @@ export async function ensureWeddingTables(db: D1Database) {
     ),
   ]);
 
-  // 兼容旧版 wedding_rsvps 表结构，无损补列 attending
   try {
     await db
       .prepare("ALTER TABLE wedding_rsvps ADD COLUMN attending INTEGER NOT NULL DEFAULT 1")
@@ -128,6 +131,14 @@ interface RsvpRow {
   dietary: string;
   blessing: string;
   created_at: number;
+}
+
+async function serveHtml(env: Env, request: Request, assetPath: string): Promise<Response> {
+  const res = await env.ASSETS.fetch(new URL(assetPath, request.url));
+  const headers = new Headers(res.headers);
+  headers.set("content-type", "text/html; charset=utf-8");
+  headers.set("cache-control", "no-store");
+  return new Response(res.body, { status: res.status, headers });
 }
 
 async function seedDemoIfNeeded(db: D1Database) {
@@ -198,7 +209,7 @@ export async function handleWeddingRequest(request: Request, env: Env): Promise<
   await ensureWeddingTables(env.DB);
 
   if ((path === "/" || path === "/wedding" || path === "/wedding/") && request.method === "GET") {
-    return env.ASSETS.fetch(new URL("/wedding-home.html", request.url));
+    return serveHtml(env, request, "/wedding-home.html");
   }
 
   if (path === "/api/wedding/create" && request.method === "POST") {
@@ -299,7 +310,7 @@ export async function handleWeddingRequest(request: Request, env: Env): Promise<
   if (pageMatch && request.method === "GET") {
     const slug = pageMatch[1].toLowerCase();
     if (slug === "demo") await seedDemoIfNeeded(env.DB);
-    return env.ASSETS.fetch(new URL("/wedding.html", request.url));
+    return serveHtml(env, request, "/wedding.html");
   }
 
   const apiMatch = path.match(/^\/api\/wedding\/([a-z0-9-]+)(\/.*)?$/i);
@@ -374,21 +385,25 @@ export async function handleWeddingRequest(request: Request, env: Env): Promise<
     });
   }
 
+  // 智能查桌号：忽略半角空格与全角空格，兼容模糊匹配
   if (sub === "/seat" && request.method === "GET") {
     if (!checkGuestPin(w, request, url)) {
       return Response.json({ error: "请先输入邀请口令" }, { status: 403 });
     }
-    const name = (url.searchParams.get("name") || "").trim();
-    if (!name) return Response.json({ matches: [] });
+    const cleanName = stripSpaces(url.searchParams.get("name") || "");
+    if (!cleanName) return Response.json({ matches: [] });
     const rows = await env.DB.prepare(
-      "SELECT guest_name, table_no, note FROM wedding_seats WHERE slug = ? AND guest_name LIKE ? LIMIT 10"
+      `SELECT guest_name, table_no, note
+       FROM wedding_seats
+       WHERE slug = ?
+         AND REPLACE(REPLACE(guest_name, ' ', ''), '　', '') LIKE ?
+       LIMIT 10`
     )
-      .bind(slug, `%${name}%`)
+      .bind(slug, `%${cleanName}%`)
       .all();
     return Response.json({ matches: rows.results || [] });
   }
 
-  // 修复版 RSVP：区分出席/缺席 + 同名覆盖更新防重复计数 + 严格数值校验
   if (sub === "/rsvp" && request.method === "POST") {
     if (!checkGuestPin(w, request, url)) {
       return Response.json({ error: "请先输入邀请口令" }, { status: 403 });
@@ -490,7 +505,6 @@ export async function handleWeddingRequest(request: Request, env: Env): Promise<
     return Response.json({ ok: true, years });
   }
 
-  // ================= 主家私密管理接口 =================
   if (sub.startsWith("/admin/")) {
     let bodyObj: Record<string, unknown> = {};
     if (request.method === "POST") {
@@ -540,7 +554,6 @@ export async function handleWeddingRequest(request: Request, env: Env): Promise<
       });
     }
 
-    // 主家删除误填 RSVP 记录
     if (sub === "/admin/rsvp/delete" && request.method === "POST") {
       const id = Number(bodyObj.id);
       if (id) {
@@ -554,22 +567,67 @@ export async function handleWeddingRequest(request: Request, env: Env): Promise<
       return Response.json({ ok: true });
     }
 
+    // 智能批量导入座位：支持逗号、中文逗号、顿号、分号、冒号、Tab、以及空格！同名自动覆盖更新
     if (sub === "/admin/seats/import" && request.method === "POST") {
       const text = String(bodyObj.text || "");
-      const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 120);
+      const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 150);
+
+      const existingRes = await env.DB.prepare(
+        "SELECT id, guest_name FROM wedding_seats WHERE slug = ?"
+      )
+        .bind(slug)
+        .all<{ id: number; guest_name: string }>();
+      const existingMap = new Map<string, number>();
+      for (const row of existingRes.results || []) {
+        existingMap.set(stripSpaces(row.guest_name), row.id);
+      }
+
       const stmts = [];
+      let imported = 0;
+      let updated = 0;
+      let skipped = 0;
+
       for (const line of lines) {
-        const parts = line.split(/[,，\t]+/).map((p) => p.trim());
-        if (parts.length >= 2 && parts[0]) {
+        let parts = line.split(/[,，、;；:：\t]+/).map((p) => p.trim()).filter(Boolean);
+        if (parts.length < 2) {
+          parts = line.split(/[\s\u3000]+/).map((p) => p.trim()).filter(Boolean);
+        }
+        if (parts.length < 2 || !parts[0]) {
+          skipped += 1;
+          continue;
+        }
+        const name = parts[0].trim().slice(0, 16);
+        const tableNo = parts[1].trim().slice(0, 24);
+        const note = parts.slice(2).join(" ").trim().slice(0, 32);
+        const key = stripSpaces(name);
+
+        if (existingMap.has(key)) {
+          stmts.push(
+            env.DB.prepare(
+              "UPDATE wedding_seats SET guest_name = ?, table_no = ?, note = ? WHERE id = ? AND slug = ?"
+            ).bind(name, tableNo, note, existingMap.get(key)!, slug)
+          );
+          updated += 1;
+        } else {
           stmts.push(
             env.DB.prepare(
               "INSERT INTO wedding_seats (slug, guest_name, table_no, note) VALUES (?, ?, ?, ?)"
-            ).bind(slug, parts[0].slice(0, 16), parts[1].slice(0, 24), (parts[2] || "").slice(0, 32))
+            ).bind(slug, name, tableNo, note)
           );
+          imported += 1;
         }
       }
+
       if (stmts.length) await env.DB.batch(stmts);
-      return Response.json({ ok: true, imported: stmts.length });
+      return Response.json({ ok: true, imported, updated, skipped });
+    }
+
+    if (sub === "/admin/seat/delete" && request.method === "POST") {
+      const id = Number(bodyObj.id);
+      if (id) {
+        await env.DB.prepare("DELETE FROM wedding_seats WHERE id = ? AND slug = ?").bind(id, slug).run();
+      }
+      return Response.json({ ok: true });
     }
 
     if (sub === "/admin/gift/ocr" && request.method === "POST") {
