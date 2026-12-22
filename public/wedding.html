@@ -51,6 +51,7 @@
     let guestPin = localStorage.getItem(`xi_guest_${SLUG}`) || '';
     let adminPin = localStorage.getItem(`xi_admin_${SLUG}`) || '';
     let giftFilter = '';
+    let seatAdminFilter = '';
     let rsvpFilter = 'all';
 
     function esc(s) {
@@ -62,7 +63,7 @@
       el.textContent = msg;
       el.style.display = 'block';
       clearTimeout(el._t);
-      el._t = setTimeout(() => { el.style.display = 'none'; }, 2800);
+      el._t = setTimeout(() => { el.style.display = 'none'; }, 3000);
     }
 
     function getQrTargetUrl() {
@@ -242,7 +243,7 @@
           <div class="card sans">
             <div class="card-title" style="font-family:Georgia,'Songti SC',serif;"><span>🔍 输入姓名查桌号</span></div>
             <div class="row">
-              <input id="seatSearch" placeholder="输入您的姓名（如：张三）" />
+              <input id="seatSearch" placeholder="输入您的姓名（如：张三）" onkeydown="if(event.key==='Enter')findSeat()" />
               <button class="btn btn-sm" style="white-space:nowrap;" onclick="findSeat()">查询</button>
             </div>
             <div id="seatResult"></div>
@@ -385,6 +386,27 @@
       if (tb) tb.innerHTML = buildGiftRowsHtml();
     }
 
+    function buildSeatRowsHtml() {
+      const seats = adminData?.seats || [];
+      const filtered = seatAdminFilter
+        ? seats.filter(s => s.guest_name.includes(seatAdminFilter) || s.table_no.includes(seatAdminFilter))
+        : seats;
+      return filtered.map(s => `
+        <tr>
+          <td><b>${esc(s.guest_name)}</b></td>
+          <td>${esc(s.table_no)}</td>
+          <td class="muted" style="font-size:12px;">${esc(s.note)}</td>
+          <td><button style="background:none;border:none;color:var(--w-muted);cursor:pointer;" onclick="deleteSeat(${s.id})">✕</button></td>
+        </tr>
+      `).join('') || '<tr><td colspan="4" class="muted" style="text-align:center;padding:12px;">暂无座位记录</td></tr>';
+    }
+
+    function updateSeatTableOnly(val) {
+      seatAdminFilter = val;
+      const tb = document.getElementById('seatTbody');
+      if (tb) tb.innerHTML = buildSeatRowsHtml();
+    }
+
     function renderAdminHtml() {
       const gifts = adminData.gifts || [];
       const totalYuan = gifts.reduce((s, g) => s + Number(g.amount_yuan || 0), 0);
@@ -511,9 +533,19 @@
         </div>
 
         <div class="card sans">
-          <div class="card-title" style="font-family:Georgia,'Songti SC',serif;"><span>🪑 座位表导入（现有 ${(adminData.seats || []).length} 位）</span></div>
-          <textarea id="seatsRaw" rows="3" placeholder="每行一位：姓名, 桌号, 备注&#10;例如：&#10;周明, 2号青松桌, 大学室友"></textarea>
-          <button class="btn btn-dark btn-sm" style="margin-top:8px;" onclick="importSeats()">批量导入座位</button>
+          <div class="card-title" style="font-family:Georgia,'Songti SC',serif;">
+            <span>🪑 座位表管理（现有 ${(adminData.seats || []).length} 位）</span>
+          </div>
+          <div class="muted" style="font-size:12px;margin-bottom:6px;">每行一位，<b>逗号 / 顿号 / 空格 / Excel 粘贴</b>均可识别，同名会自动覆盖更新：</div>
+          <textarea id="seatsRaw" rows="3" placeholder="周明, 2号青松桌, 大学室友&#10;林晓 3号桂影桌 新娘闺蜜"></textarea>
+          <button class="btn btn-dark btn-sm" style="margin-top:8px;" onclick="importSeats()">批量导入 / 更新座位</button>
+          <input id="seatFilter" placeholder="🔎 核对已导入座位（搜姓名或桌号）..." value="${esc(seatAdminFilter)}" style="margin-top:12px;" oninput="updateSeatTableOnly(this.value)" />
+          <div style="max-height:240px;overflow-y:auto;margin-top:6px;">
+            <table class="gift-table">
+              <thead><tr><th>姓名</th><th>桌号</th><th>备注</th><th></th></tr></thead>
+              <tbody id="seatTbody">${buildSeatRowsHtml()}</tbody>
+            </table>
+          </div>
         </div>
       `;
     }
@@ -750,15 +782,33 @@
     }
 
     async function importSeats() {
-      const text = document.getElementById('seatsRaw').value.trim();
-      if (!text) return;
+      const rawEl = document.getElementById('seatsRaw');
+      const text = rawEl.value.trim();
+      if (!text) return showToast('请先粘贴座位名单');
       try {
         const res = await apiFetch('/admin/seats/import', {
           method: 'POST', headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ text })
         });
-        showToast(`已成功导入 ${res.imported} 位宾客座位！`);
+        if ((res.imported || 0) === 0 && (res.updated || 0) === 0) {
+          alert(`未能识别任何座位（跳过 ${res.skipped || 0} 行）。\n请确保每行格式为：姓名 桌号 备注`);
+          return;
+        }
+        rawEl.value = '';
         await loadAdmin();
+        showToast(`✅ 新增 ${res.imported} 位，更新 ${res.updated} 位${res.skipped ? `（跳过 ${res.skipped} 行）` : ''}`);
+      } catch (err) { alert(err.message); }
+    }
+
+    async function deleteSeat(id) {
+      if (!confirm('确认删除这条座位记录？')) return;
+      try {
+        await apiFetch('/admin/seat/delete', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id })
+        });
+        await loadAdmin();
+        showToast('已删除座位');
       } catch (err) { alert(err.message); }
     }
 
