@@ -1,0 +1,553 @@
+import { Env } from "./room";
+import { sendResendEmail } from "./email";
+import { captionWeddingPhoto, parseGiftBookImage } from "./ai";
+
+const VALID_SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,26}[a-z0-9])?$/;
+const VALID_THEMES = new Set(["ink", "champagne", "garden"]);
+const VALID_IMAGE_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+
+function escapeHtml(str: string): string {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+export async function ensureWeddingTables(db: D1Database) {
+  await db.batch([
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS weddings (
+        slug TEXT PRIMARY KEY,
+        groom TEXT NOT NULL,
+        bride TEXT NOT NULL,
+        event_date TEXT NOT NULL,
+        venue TEXT NOT NULL,
+        address TEXT NOT NULL,
+        timeline_json TEXT NOT NULL,
+        theme TEXT NOT NULL DEFAULT 'ink',
+        story TEXT DEFAULT '',
+        guest_pin TEXT DEFAULT '',
+        admin_pin TEXT NOT NULL,
+        owner_email TEXT DEFAULT '',
+        darkroom INTEGER NOT NULL DEFAULT 0,
+        revealed INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        expire_at INTEGER NOT NULL
+      )`
+    ),
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS wedding_seats (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        slug TEXT NOT NULL,
+        guest_name TEXT NOT NULL,
+        table_no TEXT NOT NULL,
+        note TEXT DEFAULT ''
+      )`
+    ),
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS wedding_rsvps (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        slug TEXT NOT NULL,
+        guest_name TEXT NOT NULL,
+        guests_count INTEGER NOT NULL DEFAULT 1,
+        dietary TEXT DEFAULT '',
+        blessing TEXT DEFAULT '',
+        created_at INTEGER NOT NULL
+      )`
+    ),
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS wedding_photos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        slug TEXT NOT NULL,
+        author TEXT NOT NULL,
+        image_data TEXT NOT NULL,
+        caption TEXT DEFAULT '',
+        created_at INTEGER NOT NULL
+      )`
+    ),
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS wedding_gifts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        slug TEXT NOT NULL,
+        guest_name TEXT NOT NULL,
+        amount_yuan REAL NOT NULL,
+        side TEXT DEFAULT '共同',
+        note TEXT DEFAULT '',
+        created_at INTEGER NOT NULL
+      )`
+    ),
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS capsules (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        room_slug TEXT NOT NULL,
+        room_title TEXT NOT NULL,
+        author TEXT NOT NULL,
+        email TEXT NOT NULL,
+        message TEXT NOT NULL,
+        send_at INTEGER NOT NULL,
+        sent INTEGER NOT NULL DEFAULT 0
+      )`
+    ),
+  ]);
+}
+
+interface WeddingRow {
+  slug: string;
+  groom: string;
+  bride: string;
+  event_date: string;
+  venue: string;
+  address: string;
+  timeline_json: string;
+  theme: string;
+  story: string;
+  guest_pin: string;
+  admin_pin: string;
+  owner_email: string;
+  darkroom: number;
+  revealed: number;
+  created_at: number;
+  expire_at: number;
+}
+
+// 预置一个随时可看的官方案例样板 (/w/demo)
+async function seedDemoIfNeeded(db: D1Database) {
+  const existing = await db.prepare("SELECT slug FROM weddings WHERE slug = 'demo'").first();
+  if (existing) return;
+
+  const timeline = [
+    { time: "10:30", title: "迎宾签到 · 手作茶歇" },
+    { time: "11:28", title: "草坪仪式 · 交换誓言" },
+    { time: "12:18", title: "午宴开席 · 举杯共欢" },
+    { time: "14:00", title: "自由合影 · 暗房胶片留念" },
+  ];
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO weddings (slug, groom, bride, event_date, venue, address, timeline_json, theme, story, guest_pin, admin_pin, owner_email, darkroom, revealed, created_at, expire_at)
+         VALUES ('demo', '林屿', '陈栖', '2027年05月20日 11:28', '西湖柳莺里 · 湖畔草坪', '浙江省杭州市上城区南山路清波桥河下6号', ?, 'ink', '始于一场未曾预料的梅雨，此后四季皆有归期。诚邀至亲好友，共赴这场温柔相聚。', '', '8888', '', 0, 1, ?, ?)`
+      )
+      .bind(JSON.stringify(timeline), Date.now(), Date.now() + 365 * 86_400_000),
+    db.prepare(
+      "INSERT INTO wedding_seats (slug, guest_name, table_no, note) VALUES ('demo', '张三', '1 号主桌 · 挚友', '靠湖景视野')"
+    ),
+    db.prepare(
+      "INSERT INTO wedding_seats (slug, guest_name, table_no, note) VALUES ('demo', '李四', '3 号桂影桌', '同学聚会')"
+    ),
+    db.prepare(
+      "INSERT INTO wedding_seats (slug, guest_name, table_no, note) VALUES ('demo', '王芳', '2 号青松桌', '女方亲友')"
+    ),
+    db
+      .prepare(
+        "INSERT INTO wedding_rsvps (slug, guest_name, guests_count, dietary, blessing, created_at) VALUES ('demo', '李四', 2, '一位不吃香菜', '新婚快乐，白头偕老！', ?)"
+      )
+      .bind(Date.now()),
+    db
+      .prepare(
+        "INSERT INTO wedding_gifts (slug, guest_name, amount_yuan, side, note, created_at) VALUES ('demo', '张三', 1000, '男方', '演示示例 · 大学室友', ?)"
+      )
+      .bind(Date.now()),
+    db
+      .prepare(
+        "INSERT INTO wedding_gifts (slug, guest_name, amount_yuan, side, note, created_at) VALUES ('demo', '王芳', 600, '女方', '演示示例 · 同事', ?)"
+      )
+      .bind(Date.now()),
+  ]);
+}
+
+function checkGuestPin(w: WeddingRow, request: Request, url: URL): boolean {
+  if (!w.guest_pin) return true;
+  const given = (request.headers.get("x-guest-pin") || url.searchParams.get("pin") || "").trim();
+  const adminGiven = (request.headers.get("x-admin-pin") || "").trim();
+  return given === w.guest_pin || adminGiven === w.admin_pin;
+}
+
+function checkAdminPin(w: WeddingRow, request: Request, bodyPin?: string): boolean {
+  const given = (request.headers.get("x-admin-pin") || bodyPin || "").trim();
+  return Boolean(given && given === w.admin_pin);
+}
+
+export async function handleWeddingRequest(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const path = url.pathname;
+
+  await ensureWeddingTables(env.DB);
+
+  // 1. 创建台首页
+  if ((path === "/" || path === "/wedding" || path === "/wedding/") && request.method === "GET") {
+    return env.ASSETS.fetch(new URL("/wedding-home.html", request.url));
+  }
+
+  // 2. 创建新婚礼手账
+  if (path === "/api/wedding/create" && request.method === "POST") {
+    const body = (await request.json()) as {
+      slug?: string;
+      groom?: string;
+      bride?: string;
+      eventDate?: string;
+      venue?: string;
+      address?: string;
+      story?: string;
+      theme?: string;
+      guestPin?: string;
+      adminPin?: string;
+      ownerEmail?: string;
+      darkroom?: boolean;
+      timeline?: Array<{ time: string; title: string }>;
+    };
+
+    const slug = (body.slug || "").trim().toLowerCase();
+    if (!VALID_SLUG_RE.test(slug) || slug === "demo") {
+      return Response.json(
+        { error: "请填写 2~28 位小写字母、数字或短横线作为专属链接（不能为 demo）" },
+        { status: 400 }
+      );
+    }
+
+    const exists = await env.DB.prepare("SELECT slug FROM weddings WHERE slug = ?")
+      .bind(slug)
+      .first();
+    if (exists) {
+      return Response.json({ error: `链接 /w/${slug} 已被使用，换一个试试` }, { status: 409 });
+    }
+
+    const groom = (body.groom || "").trim().slice(0, 16);
+    const bride = (body.bride || "").trim().slice(0, 16);
+    if (!groom || !bride) {
+      return Response.json({ error: "请填写新郎和新娘姓名" }, { status: 400 });
+    }
+
+    const adminPin =
+      (body.adminPin || "").trim().slice(0, 16) || String(Math.floor(1000 + Math.random() * 8999));
+    const guestPin = (body.guestPin || "").trim().slice(0, 10);
+    const theme = VALID_THEMES.has(body.theme || "") ? body.theme! : "ink";
+    const ownerEmail = (body.ownerEmail || "").trim().toLowerCase();
+    const defaultTimeline = [
+      { time: "10:30", title: "迎宾签到 · 留影互动" },
+      { time: "11:58", title: "婚礼仪式 · 交换誓言" },
+      { time: "12:38", title: "喜宴开席 · 举杯同庆" },
+    ];
+    const timeline = Array.isArray(body.timeline) && body.timeline.length ? body.timeline.slice(0, 10) : defaultTimeline;
+    const now = Date.now();
+    // 婚礼手账云端保留 60 天（足够拍完、收齐照片、整理礼簿并导出保存）
+    const expireAt = now + 60 * 86_400_000;
+
+    await env.DB.prepare(
+      `INSERT INTO weddings (slug, groom, bride, event_date, venue, address, timeline_json, theme, story, guest_pin, admin_pin, owner_email, darkroom, revealed, created_at, expire_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
+    )
+      .bind(
+        slug,
+        groom,
+        bride,
+        (body.eventDate || "良辰吉日").trim().slice(0, 40),
+        (body.venue || "幸福宴会厅").trim().slice(0, 50),
+        (body.address || "").trim().slice(0, 120),
+        JSON.stringify(timeline),
+        theme,
+        (body.story || "").trim().slice(0, 240),
+        guestPin,
+        adminPin,
+        ownerEmail,
+        body.darkroom ? 1 : 0,
+        now,
+        expireAt
+      )
+      .run();
+
+    const weddingUrl = `${url.origin}/w/${slug}`;
+    if (ownerEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ownerEmail)) {
+      await sendResendEmail(env, {
+        to: ownerEmail,
+        subject: `囍 · 「${groom} & ${bride}」的专属婚礼手账已生成`,
+        html: `
+          <div style="font-family:Georgia,'Songti SC',serif;max-width:520px;margin:0 auto;background:#F9F6F0;padding:28px;border-radius:12px;color:#231F1D;border:1px solid #E2D9CC;">
+            <div style="font-size:12px;letter-spacing:3px;color:#B3392A;font-weight:700;">XI · WEDDING JOURNAL</div>
+            <h2 style="margin:10px 0;">${escapeHtml(groom)} &amp; ${escapeHtml(bride)} 百年好合</h2>
+            <p style="font-family:sans-serif;font-size:14px;">宾客邀请链接：<br><a href="${escapeHtml(weddingUrl)}" style="color:#B3392A;font-weight:bold;">${escapeHtml(weddingUrl)}</a></p>
+            ${guestPin ? `<p style="font-family:sans-serif;font-size:14px;">宾客访问口令：<b>${escapeHtml(guestPin)}</b></p>` : ""}
+            <p style="font-family:sans-serif;font-size:14px;">主家管理口令（可查礼簿、导入座位、开灯显影）：<b style="color:#B3392A;">${escapeHtml(adminPin)}</b></p>
+          </div>`,
+      });
+    }
+
+    return Response.json({ ok: true, slug, weddingUrl, adminPin, guestPin });
+  }
+
+  // 3. 婚礼页面入口 (/w/:slug)
+  const pageMatch = path.match(/^\/w\/([a-z0-9-]+)\/?$/i);
+  if (pageMatch && request.method === "GET") {
+    const slug = pageMatch[1].toLowerCase();
+    if (slug === "demo") await seedDemoIfNeeded(env.DB);
+    return env.ASSETS.fetch(new URL("/wedding.html", request.url));
+  }
+
+  // 4. 婚礼 API 路由 (/api/wedding/:slug/...)
+  const apiMatch = path.match(/^\/api\/wedding\/([a-z0-9-]+)(\/.*)?$/i);
+  if (!apiMatch) return new Response("Not Found", { status: 404 });
+
+  const slug = apiMatch[1].toLowerCase();
+  const sub = apiMatch[2] || "";
+  if (slug === "demo") await seedDemoIfNeeded(env.DB);
+
+  const w = await env.DB.prepare("SELECT * FROM weddings WHERE slug = ?")
+    .bind(slug)
+    .first<WeddingRow>();
+
+  if (!w) {
+    return Response.json({ error: "这份婚礼手账不存在或已过保留期" }, { status: 404 });
+  }
+
+  const coupleTitle = `${w.groom} & ${w.bride}`;
+
+  // 公开状态接口（若设置了宾客口令且未验证，则仅返回 locked:true 基本信息）
+  if (sub === "/state" && request.method === "GET") {
+    const unlocked = checkGuestPin(w, request, url);
+    if (!unlocked) {
+      return Response.json({
+        locked: true,
+        slug: w.slug,
+        theme: w.theme,
+        groom: w.groom,
+        bride: w.bride,
+      });
+    }
+
+    const photosRes = await env.DB.prepare(
+      "SELECT id, author, image_data, caption, created_at FROM wedding_photos WHERE slug = ? ORDER BY id DESC LIMIT 20"
+    )
+      .bind(slug)
+      .all<{ id: number; author: string; image_data: string; caption: string; created_at: number }>();
+
+    const isPhotoHidden = w.darkroom === 1 && w.revealed === 0;
+    const photos = (photosRes.results || []).map((p) =>
+      isPhotoHidden ? { ...p, image_data: "", caption: "", locked: true } : { ...p, locked: false }
+    );
+
+    const blessingsRes = await env.DB.prepare(
+      "SELECT guest_name, blessing, created_at FROM wedding_rsvps WHERE slug = ? AND blessing != '' ORDER BY id DESC LIMIT 30"
+    )
+      .bind(slug)
+      .all();
+
+    return Response.json({
+      locked: false,
+      slug: w.slug,
+      groom: w.groom,
+      bride: w.bride,
+      eventDate: w.event_date,
+      venue: w.venue,
+      address: w.address,
+      story: w.story,
+      theme: w.theme,
+      darkroom: w.darkroom === 1,
+      revealed: w.revealed === 1,
+      isDemo: w.slug === "demo",
+      timeline: (() => {
+        try {
+          return JSON.parse(w.timeline_json);
+        } catch {
+          return [];
+        }
+      })(),
+      photos,
+      blessings: blessingsRes.results || [],
+      hasOwnerEmail: Boolean(w.owner_email),
+    });
+  }
+
+  // 宾客查座位号
+  if (sub === "/seat" && request.method === "GET") {
+    if (!checkGuestPin(w, request, url)) {
+      return Response.json({ error: "请先输入邀请口令" }, { status: 403 });
+    }
+    const name = (url.searchParams.get("name") || "").trim();
+    if (!name) return Response.json({ matches: [] });
+    const rows = await env.DB.prepare(
+      "SELECT guest_name, table_no, note FROM wedding_seats WHERE slug = ? AND guest_name LIKE ? LIMIT 10"
+    )
+      .bind(slug, `%${name}%`)
+      .all();
+    return Response.json({ matches: rows.results || [] });
+  }
+
+  // 宾客提交 RSVP 回执 + 祝福
+  if (sub === "/rsvp" && request.method === "POST") {
+    if (!checkGuestPin(w, request, url)) {
+      return Response.json({ error: "请先输入邀请口令" }, { status: 403 });
+    }
+    const body = (await request.json()) as {
+      guestName?: string;
+      guestsCount?: number;
+      dietary?: string;
+      blessing?: string;
+    };
+    const guestName = (body.guestName || "").trim().slice(0, 16);
+    if (!guestName) return Response.json({ error: "请填写您的姓名" }, { status: 400 });
+    const count = Math.max(1, Math.min(20, Math.floor(body.guestsCount || 1)));
+
+    await env.DB.prepare(
+      "INSERT INTO wedding_rsvps (slug, guest_name, guests_count, dietary, blessing, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+    )
+      .bind(
+        slug,
+        guestName,
+        count,
+        (body.dietary || "").trim().slice(0, 60),
+        (body.blessing || "").trim().slice(0, 140),
+        Date.now()
+      )
+      .run();
+    return Response.json({ ok: true });
+  }
+
+  // 宾客上传视角拍立得（WebP + Gemini 温柔题字）
+  if (sub === "/photo" && request.method === "POST") {
+    if (!checkGuestPin(w, request, url)) {
+      return Response.json({ error: "请先输入邀请口令" }, { status: 403 });
+    }
+    const body = (await request.json()) as { author?: string; image?: string };
+    const author = (body.author || "亲友").trim().slice(0, 16) || "亲友";
+    const img = (body.image || "").trim();
+    if (!img || img.length > 180_000 || !VALID_IMAGE_RE.test(img)) {
+      return Response.json({ error: "请选择有效的图片文件" }, { status: 400 });
+    }
+    const cnt = await env.DB.prepare("SELECT COUNT(*) as c FROM wedding_photos WHERE slug = ?")
+      .bind(slug)
+      .first<{ c: number }>();
+    if ((cnt?.c ?? 0) >= 20) {
+      return Response.json({ error: "本场婚礼宾客胶片卷（20张）已满" }, { status: 400 });
+    }
+    const caption = await captionWeddingPhoto(env, img, coupleTitle);
+    await env.DB.prepare(
+      "INSERT INTO wedding_photos (slug, author, image_data, caption, created_at) VALUES (?, ?, ?, ?, ?)"
+    )
+      .bind(slug, author, img, caption, Date.now())
+      .run();
+    return Response.json({ ok: true, caption });
+  }
+
+  // 宾客封印“1周年/5周年”婚书时光胶囊
+  if (sub === "/capsule" && request.method === "POST") {
+    if (!checkGuestPin(w, request, url)) {
+      return Response.json({ error: "请先输入邀请口令" }, { status: 403 });
+    }
+    if (!w.owner_email) {
+      return Response.json({ error: "新人尚未填写纪念日收件邮箱" }, { status: 400 });
+    }
+    const body = (await request.json()) as { author?: string; message?: string; years?: number };
+    const author = (body.author || "祝福好友").trim().slice(0, 16);
+    const message = (body.message || "").trim().slice(0, 300);
+    const years = body.years === 5 ? 5 : 1;
+    if (!message) return Response.json({ error: "写下一句给新人的周年祝福吧" }, { status: 400 });
+
+    await env.DB.prepare(
+      "INSERT INTO capsules (room_slug, room_title, author, email, message, send_at) VALUES (?, ?, ?, ?, ?, ?)"
+    )
+      .bind(slug, `${coupleTitle} 婚礼`, author, w.owner_email, message, Date.now() + years * 365 * 86_400_000)
+      .run();
+    return Response.json({ ok: true, years });
+  }
+
+  // ================= 主家私密管理接口（严格校验 admin_pin） =================
+  if (sub.startsWith("/admin/")) {
+    let bodyObj: Record<string, unknown> = {};
+    if (request.method === "POST") {
+      bodyObj = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    }
+    if (!checkAdminPin(w, request, typeof bodyObj.adminPin === "string" ? bodyObj.adminPin : undefined)) {
+      return Response.json({ error: "主家管理口令不正确" }, { status: 403 });
+    }
+
+    if (sub === "/admin/dashboard" && request.method === "GET") {
+      const [seats, rsvps, gifts] = await Promise.all([
+        env.DB.prepare("SELECT id, guest_name, table_no, note FROM wedding_seats WHERE slug = ? ORDER BY id DESC").bind(slug).all(),
+        env.DB.prepare("SELECT id, guest_name, guests_count, dietary, blessing, created_at FROM wedding_rsvps WHERE slug = ? ORDER BY id DESC").bind(slug).all(),
+        env.DB.prepare("SELECT id, guest_name, amount_yuan, side, note, created_at FROM wedding_gifts WHERE slug = ? ORDER BY id DESC").bind(slug).all(),
+      ]);
+      return Response.json({
+        seats: seats.results || [],
+        rsvps: rsvps.results || [],
+        gifts: gifts.results || [],
+        revealed: w.revealed === 1,
+      });
+    }
+
+    // 暗房一键开灯显影
+    if (sub === "/admin/reveal" && request.method === "POST") {
+      await env.DB.prepare("UPDATE weddings SET revealed = 1 WHERE slug = ?").bind(slug).run();
+      return Response.json({ ok: true });
+    }
+
+    // 批量导入座位（每行：姓名, 桌号, 备注）
+    if (sub === "/admin/seats/import" && request.method === "POST") {
+      const text = String(bodyObj.text || "");
+      const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 120);
+      const stmts = [];
+      for (const line of lines) {
+        const parts = line.split(/[,，\t]+/).map((p) => p.trim());
+        if (parts.length >= 2 && parts[0]) {
+          stmts.push(
+            env.DB.prepare(
+              "INSERT INTO wedding_seats (slug, guest_name, table_no, note) VALUES (?, ?, ?, ?)"
+            ).bind(slug, parts[0].slice(0, 16), parts[1].slice(0, 24), (parts[2] || "").slice(0, 32))
+          );
+        }
+      }
+      if (stmts.length) await env.DB.batch(stmts);
+      return Response.json({ ok: true, imported: stmts.length });
+    }
+
+    // 手写红纸礼簿拍照 OCR（Gemini 视觉批量识别姓名+金额）
+    if (sub === "/admin/gift/ocr" && request.method === "POST") {
+      const img = String(bodyObj.image || "").trim();
+      if (!img || img.length > 600_000 || !VALID_IMAGE_RE.test(img)) {
+        return Response.json({ error: "请拍摄清晰的礼簿照片" }, { status: 400 });
+      }
+      const entries = await parseGiftBookImage(env, img);
+      if (!entries.length) {
+        return Response.json({ error: "未识别到清晰礼簿条目，请换个光线充足角度重拍" }, { status: 422 });
+      }
+      return Response.json({ ok: true, entries });
+    }
+
+    // 确认批量写入礼簿（仅记账，绝不碰收款）
+    if (sub === "/admin/gift/save" && request.method === "POST") {
+      const entries = Array.isArray(bodyObj.entries) ? bodyObj.entries.slice(0, 60) : [];
+      const stmts = [];
+      const now = Date.now();
+      for (const e of entries as Array<{ name?: string; amount?: number; side?: string; note?: string }>) {
+        const name = String(e.name || "").trim().slice(0, 16);
+        const amount = Number(e.amount);
+        if (name && !isNaN(amount) && amount > 0 && amount < 1_000_000) {
+          stmts.push(
+            env.DB.prepare(
+              "INSERT INTO wedding_gifts (slug, guest_name, amount_yuan, side, note, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+            ).bind(
+              slug,
+              name,
+              Math.round(amount * 100) / 100,
+              ["男方", "女方", "共同"].includes(String(e.side)) ? String(e.side) : "共同",
+              String(e.note || "").trim().slice(0, 30),
+              now
+            )
+          );
+        }
+      }
+      if (stmts.length) await env.DB.batch(stmts);
+      return Response.json({ ok: true, saved: stmts.length });
+    }
+
+    if (sub === "/admin/gift/delete" && request.method === "POST") {
+      const id = Number(bodyObj.id);
+      if (id) {
+        await env.DB.prepare("DELETE FROM wedding_gifts WHERE id = ? AND slug = ?").bind(id, slug).run();
+      }
+      return Response.json({ ok: true });
+    }
+  }
+
+  return new Response("Not Found", { status: 404 });
+}
