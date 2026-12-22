@@ -6,6 +6,7 @@
   <meta name="robots" content="noindex,nofollow" />
   <title>囍 · 极简无广告婚礼手账</title>
   <link rel="stylesheet" href="/wedding.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 </head>
 <body>
   <div class="wrap">
@@ -95,6 +96,102 @@
     const form = document.getElementById('createForm');
     const result = document.getElementById('result');
     const btn = document.getElementById('submitBtn');
+    let lastCreated = null;
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+    }
+
+    function renderQrInto(el, text, size = 180) {
+      el.innerHTML = '';
+      if (window.QRCode) {
+        new QRCode(el, {
+          text,
+          width: size,
+          height: size,
+          colorDark: '#241F1C',
+          colorLight: '#FFFFFF',
+          correctLevel: QRCode.CorrectLevel.M,
+        });
+      } else {
+        const img = document.createElement('img');
+        img.src = `https://quickchart.io/qr?size=${size * 2}&margin=2&text=${encodeURIComponent(text)}`;
+        img.style.width = `${size}px`;
+        img.style.height = `${size}px`;
+        img.style.display = 'block';
+        el.appendChild(img);
+      }
+    }
+
+    async function downloadTableCard() {
+      if (!lastCreated) return;
+      const qrBox = document.getElementById('createdQr');
+      const qrCanvas = qrBox?.querySelector('canvas');
+      const qrImgEl = qrBox?.querySelector('img');
+      let qrSrc = null;
+      if (qrCanvas) qrSrc = qrCanvas;
+      else if (qrImgEl) {
+        qrSrc = await new Promise((res) => {
+          if (qrImgEl.complete) return res(qrImgEl);
+          qrImgEl.onload = () => res(qrImgEl);
+          qrImgEl.onerror = () => res(null);
+        });
+      }
+      if (!qrSrc) return alert('二维码尚未就绪，请稍等一秒再试');
+
+      const W = 720, H = 980;
+      const canvas = document.createElement('canvas');
+      canvas.width = W; canvas.height = H;
+      const ctx = canvas.getContext('2d');
+
+      ctx.fillStyle = '#F7F3EA'; ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = '#E5DCCB'; ctx.lineWidth = 4; ctx.strokeRect(24, 24, W - 48, H - 48);
+      ctx.lineWidth = 1.5; ctx.strokeRect(36, 36, W - 72, H - 72);
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#A63429';
+      ctx.strokeStyle = '#A63429'; ctx.lineWidth = 3;
+      ctx.strokeRect(W / 2 - 34, 86, 68, 68);
+      ctx.font = 'bold 40px Georgia, "Songti SC", serif';
+      ctx.fillText('囍', W / 2, 134);
+
+      ctx.fillStyle = '#241F1C';
+      ctx.font = 'bold 52px Georgia, "Songti SC", serif';
+      ctx.fillText(`${lastCreated.groom}  &  ${lastCreated.bride}`, W / 2, 232);
+
+      ctx.fillStyle = '#70665C';
+      ctx.font = '24px -apple-system, "PingFang SC", sans-serif';
+      ctx.fillText(lastCreated.eventDate, W / 2, 282);
+      ctx.fillText(lastCreated.venue, W / 2, 320);
+
+      // 二维码白底留白区（确保微信秒扫）
+      const qSize = 360;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(W / 2 - qSize / 2 - 22, 376, qSize + 44, qSize + 44);
+      ctx.strokeStyle = '#E5DCCB'; ctx.lineWidth = 2;
+      ctx.strokeRect(W / 2 - qSize / 2 - 22, 376, qSize + 44, qSize + 44);
+      ctx.drawImage(qrSrc, W / 2 - qSize / 2, 398, qSize, qSize);
+
+      ctx.fillStyle = '#241F1C';
+      ctx.font = 'bold 26px -apple-system, "PingFang SC", sans-serif';
+      ctx.fillText('微信扫码入席', W / 2, 834);
+
+      ctx.fillStyle = '#70665C';
+      ctx.font = '22px -apple-system, "PingFang SC", sans-serif';
+      ctx.fillText('查桌号 · 传现场抓拍 · 留周年祝福', W / 2, 874);
+
+      if (lastCreated.guestPin) {
+        ctx.fillStyle = '#A63429';
+        ctx.font = '20px ui-monospace, monospace';
+        ctx.fillText(`扫码免输口令（手动口令：${lastCreated.guestPin}）`, W / 2, 916);
+      }
+
+      const url = canvas.toDataURL('image/png');
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${lastCreated.groom}-${lastCreated.bride}-桌牌二维码.png`;
+      a.click();
+    }
 
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -135,16 +232,37 @@
         if (!res.ok) throw new Error(data.error || '创建失败');
 
         localStorage.setItem(`xi_admin_${data.slug}`, data.adminPin);
+        if (data.guestPin) localStorage.setItem(`xi_guest_${data.slug}`, data.guestPin);
+
+        const qrUrl = data.guestPin
+          ? `${data.weddingUrl}?pin=${encodeURIComponent(data.guestPin)}`
+          : data.weddingUrl;
+
+        lastCreated = {
+          groom: payload.groom,
+          bride: payload.bride,
+          eventDate: payload.eventDate,
+          venue: payload.venue,
+          slug: data.slug,
+          guestPin: data.guestPin,
+          weddingUrl: data.weddingUrl,
+          qrUrl,
+        };
+
         result.style.display = 'block';
         result.innerHTML = `
           <div style="text-align:center;">
             <div class="seal" style="margin-bottom:8px;">囍</div>
             <h2 style="margin:6px 0;font-family:Georgia,'Songti SC',serif;">婚礼手账已生成！</h2>
-            <p class="muted">请妥善保存主家管理口令：<b style="color:var(--w-accent);font-size:16px;">${data.adminPin}</b></p>
-            ${data.guestPin ? `<p class="muted">宾客访问口令：<b>${data.guestPin}</b></p>` : ''}
-            <a class="btn" href="${data.weddingUrl}">打开专属婚礼手账 →</a>
+            <p class="muted">请妥善保存主家管理口令：<b style="color:var(--w-accent);font-size:16px;">${esc(data.adminPin)}</b></p>
+            ${data.guestPin ? `<p class="muted" style="font-size:12px;">下方二维码已内置免输口令，亲友扫码直进（手动口令：<b>${esc(data.guestPin)}</b>）</p>` : ''}
+            <div id="createdQr" style="display:inline-block;padding:12px;background:#fff;border:1px solid var(--w-border);border-radius:12px;margin:10px auto;"></div>
+            <div class="muted" style="font-size:12px;word-break:break-all;">${esc(data.weddingUrl)}</div>
+            <button class="btn btn-dark" type="button" onclick="downloadTableCard()">🖼️ 下载可打印桌牌二维码 (PNG)</button>
+            <a class="btn" href="${esc(data.weddingUrl)}">打开专属婚礼手账 →</a>
           </div>
         `;
+        renderQrInto(document.getElementById('createdQr'), qrUrl, 180);
         result.scrollIntoView({ behavior: 'smooth' });
       } catch (err) {
         alert(err.message);
