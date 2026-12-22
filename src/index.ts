@@ -8,7 +8,7 @@ export { GhostRoom, FireworkPlaza };
 const RESERVED_SLUGS = new Set(["www", "mail", "api", "admin", "app", "cdn", "static"]);
 const VALID_THEMES = new Set(["film", "forest", "y2k", "midnight"]);
 const VALID_SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$/;
-const CHAPTERS_PER_VOLUME = 3;
+const CHAPTERS_PER_VOLUME = 50;
 const DEFAULT_OPENING =
   "凌晨两点，便利店的自动门突然开了一次，但门外没有风，也没有人，只有地上躺着一张写着「2027」的旧车票……";
 
