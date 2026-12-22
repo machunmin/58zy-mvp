@@ -123,6 +123,13 @@ interface WeddingRow {
   expire_at: number;
 }
 
+interface SeatRow {
+  id: number;
+  guest_name: string;
+  table_no: string;
+  note: string;
+}
+
 interface RsvpRow {
   id: number;
   guest_name: string;
@@ -385,7 +392,6 @@ export async function handleWeddingRequest(request: Request, env: Env): Promise<
     });
   }
 
-  // 智能查桌号：忽略半角空格与全角空格，兼容模糊匹配
   if (sub === "/seat" && request.method === "GET") {
     if (!checkGuestPin(w, request, url)) {
       return Response.json({ error: "请先输入邀请口令" }, { status: 403 });
@@ -434,19 +440,24 @@ export async function handleWeddingRequest(request: Request, env: Env): Promise<
     const blessing = (body.blessing || "").trim().slice(0, 140);
     const now = Date.now();
 
-    const existing = await env.DB.prepare(
-      "SELECT id FROM wedding_rsvps WHERE slug = ? AND guest_name = ? LIMIT 1"
+    // 兼容空格差异进行同名更新
+    const normalizedInput = stripSpaces(guestName);
+    const allNames = await env.DB.prepare(
+      "SELECT id, guest_name FROM wedding_rsvps WHERE slug = ?"
     )
-      .bind(slug, guestName)
-      .first<{ id: number }>();
+      .bind(slug)
+      .all<{ id: number; guest_name: string }>();
+    const matched = (allNames.results || []).find(
+      (row) => stripSpaces(row.guest_name) === normalizedInput
+    );
 
-    if (existing) {
+    if (matched) {
       await env.DB.prepare(
         `UPDATE wedding_rsvps
-         SET attending = ?, guests_count = ?, dietary = ?, blessing = ?, created_at = ?
+         SET guest_name = ?, attending = ?, guests_count = ?, dietary = ?, blessing = ?, created_at = ?
          WHERE id = ?`
       )
-        .bind(attending, count, dietary, blessing, now, existing.id)
+        .bind(guestName, attending, count, dietary, blessing, now, matched.id)
         .run();
       return Response.json({ ok: true, updated: true, attending: attending === 1, guestsCount: count });
     }
@@ -515,21 +526,24 @@ export async function handleWeddingRequest(request: Request, env: Env): Promise<
     }
 
     if (sub === "/admin/dashboard" && request.method === "GET") {
-      const [seats, rsvpsRes, gifts] = await Promise.all([
-        env.DB.prepare("SELECT id, guest_name, table_no, note FROM wedding_seats WHERE slug = ? ORDER BY id DESC").bind(slug).all(),
+      const [seatsRes, rsvpsRes, gifts] = await Promise.all([
+        env.DB.prepare("SELECT id, guest_name, table_no, note FROM wedding_seats WHERE slug = ? ORDER BY id DESC").bind(slug).all<SeatRow>(),
         env.DB.prepare(
           "SELECT id, guest_name, COALESCE(attending, 1) as attending, guests_count, dietary, blessing, created_at FROM wedding_rsvps WHERE slug = ? ORDER BY id DESC"
         ).bind(slug).all<RsvpRow>(),
         env.DB.prepare("SELECT id, guest_name, amount_yuan, side, note, created_at FROM wedding_gifts WHERE slug = ? ORDER BY id DESC").bind(slug).all(),
       ]);
 
+      const seatRows = seatsRes.results || [];
       const rsvps = rsvpsRes.results || [];
       let attendingPeople = 0;
       let attendingGroups = 0;
       let declinedGroups = 0;
       let dietaryCount = 0;
 
+      const respondedSet = new Set<string>();
       for (const r of rsvps) {
+        respondedSet.add(stripSpaces(r.guest_name));
         if (Number(r.attending) === 1) {
           attendingGroups += 1;
           attendingPeople += Math.max(0, Number(r.guests_count) || 0);
@@ -539,14 +553,21 @@ export async function handleWeddingRequest(request: Request, env: Env): Promise<
         }
       }
 
+      // 计算「待确认名单」：在座位表中但尚未提交 RSVP 的宾客（按去空格后姓名比对）
+      const pendingGuests = seatRows.filter(
+        (s) => !respondedSet.has(stripSpaces(s.guest_name))
+      );
+
       return Response.json({
-        seats: seats.results || [],
+        seats: seatRows,
         rsvps,
+        pendingGuests,
         rsvpSummary: {
           attendingPeople,
           attendingGroups,
           declinedGroups,
           dietaryCount,
+          pendingCount: pendingGuests.length,
           suggestedTables: attendingPeople > 0 ? Math.ceil(attendingPeople / 10) : 0,
         },
         gifts: gifts.results || [],
@@ -567,7 +588,7 @@ export async function handleWeddingRequest(request: Request, env: Env): Promise<
       return Response.json({ ok: true });
     }
 
-    // 智能批量导入座位：支持逗号、中文逗号、顿号、分号、冒号、Tab、以及空格！同名自动覆盖更新
+    // 智能批量导入座位：防误粘礼金（跳过 ¥ 开头金额行）+ 多分隔符 + 同名覆盖
     if (sub === "/admin/seats/import" && request.method === "POST") {
       const text = String(bodyObj.text || "");
       const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 150);
@@ -592,7 +613,8 @@ export async function handleWeddingRequest(request: Request, env: Env): Promise<
         if (parts.length < 2) {
           parts = line.split(/[\s\u3000]+/).map((p) => p.trim()).filter(Boolean);
         }
-        if (parts.length < 2 || !parts[0]) {
+        // 防呆：过滤明显误粘进来的礼金行（如 "万娜 ¥800 女方"）
+        if (parts.length < 2 || !parts[0] || /^[¥￥]\s*\d+/.test(parts[1])) {
           skipped += 1;
           continue;
         }
