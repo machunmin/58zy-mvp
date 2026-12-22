@@ -1,7 +1,6 @@
 import { Env } from "./room";
 import { extractSafetyMetrics, rewriteSafetyReport } from "./ai";
 
-// 仅在内存做轻量防刷（不写任何企业安全数据到 D1！）
 const aiHits = new Map<string, { count: number; resetAt: number }>();
 
 function checkMemoryRate(ip: string, maxPerHour = 25): boolean {
@@ -52,19 +51,26 @@ export async function handleSafetyRequest(request: Request, env: Env): Promise<R
 
   if (path === "/api/safety/rewrite" && request.method === "POST") {
     const ip = request.headers.get("cf-connecting-ip") || "local";
-    if (!checkMemoryRate(`rw:${ip}`, 20)) {
+    if (!checkMemoryRate(`rw:${ip}`, 25)) {
       return Response.json({ error: "AI 改写过于频繁，请稍后再试" }, { status: 429 });
     }
     const body = (await request.json().catch(() => ({}))) as {
-      mode?: "ppt" | "speech" | "polish";
+      mode?: "ppt" | "speech" | "polish" | "problem";
+      audience?: string;
       draftText?: string;
     };
-    const mode = body.mode === "ppt" || body.mode === "speech" ? body.mode : "polish";
+    const allowedModes = new Set(["ppt", "speech", "polish", "problem"]);
+    const mode = allowedModes.has(body.mode || "")
+      ? (body.mode as "ppt" | "speech" | "polish" | "problem")
+      : "polish";
+    const audience = ["group", "reg", "internal"].includes(body.audience || "")
+      ? body.audience!
+      : "group";
     const draftText = String(body.draftText || "").trim();
     if (draftText.length < 80) {
       return Response.json({ error: "草稿内容太短，请先填写基本数据生成总结" }, { status: 400 });
     }
-    const text = await rewriteSafetyReport(env, mode, draftText);
+    const text = await rewriteSafetyReport(env, mode, draftText, audience);
     if (!text) {
       return Response.json({ error: "AI 暂未返回结果，请稍后重试" }, { status: 502 });
     }
