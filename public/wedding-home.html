@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="robots" content="noindex,nofollow" />
+  <title>囍 · 极简无广告婚礼手账</title>
+  <link rel="stylesheet" href="/wedding.css" />
+</head>
+<body>
+  <div class="wrap">
+    <div class="hero">
+      <div class="seal">囍</div>
+      <h1 style="font-size:25px;margin:12px 0 6px;letter-spacing:2px;">极简 · 无广告婚礼手账</h1>
+      <p class="story-text sans">
+        免关注、零弹窗。集齐「查座位 · RSVP 回执 · 宾客暗房胶片墙 · 手写红纸礼簿拍照转 Excel · 一周年祝福胶囊」。
+      </p>
+      <a class="btn btn-dark btn-sm" style="margin-top:14px;" href="/w/demo">👀 预览官方案例样板（林屿 & 陈栖）</a>
+      <div class="muted sans" style="font-size:11px;margin-top:6px;">样板主家管理口令：<b>8888</b>（可体验手写礼簿 OCR 与导出 Excel）</div>
+    </div>
+
+    <form id="createForm" class="card sans">
+      <div class="card-title" style="font-family:Georgia,'Songti SC',serif;">
+        <span>创建专属婚礼手账</span>
+      </div>
+
+      <div class="row">
+        <div style="flex:1;">
+          <label>新郎姓名</label>
+          <input name="groom" placeholder="例如：林屿" required />
+        </div>
+        <div style="flex:1;">
+          <label>新娘姓名</label>
+          <input name="bride" placeholder="例如：陈栖" required />
+        </div>
+      </div>
+
+      <label>专属链接后缀</label>
+      <div class="row">
+        <span class="muted" id="prefix" style="white-space:nowrap;">/w/</span>
+        <input name="slug" placeholder="lin-and-chen" pattern="[a-z0-9-]{2,28}" required />
+      </div>
+
+      <label>美学皮肤（切换可即时预览）</label>
+      <select name="theme" onchange="document.body.dataset.theme = this.value">
+        <option value="ink">🏮 宋韵宣纸（米白 + 朱砂红）</option>
+        <option value="champagne">🥂 法式香槟（奶油白 + 哑光金）</option>
+        <option value="garden">🌿 森系草坪（鼠尾草绿 + 亚麻）</option>
+      </select>
+
+      <label>婚礼日期与吉时</label>
+      <input name="eventDate" placeholder="2027年05月20日 11:58" required />
+
+      <label>举办酒店 / 场地名称</label>
+      <input name="venue" placeholder="例如：西湖柳莺里 · 湖畔草坪" required />
+
+      <label>详细地址（方便宾客一键复制导航）</label>
+      <input name="address" placeholder="例如：杭州市上城区南山路..." />
+
+      <label>新人寄语 / 邀约短句</label>
+      <textarea name="story" rows="2" placeholder="始于一场不期而遇，诚邀至亲好友共赴这一场温柔相聚。"></textarea>
+
+      <label>当日流程（每行一条：时间 事项）</label>
+      <textarea name="timelineRaw" rows="3">10:30 迎宾签到 · 留影茶歇
+11:28 交换誓言 · 婚礼仪式
+12:18 喜宴开席 · 举杯共欢</textarea>
+
+      <div class="row">
+        <div style="flex:1;">
+          <label>宾客访问口令（选填，保护隐私）</label>
+          <input name="guestPin" placeholder="如 0520（留空则免口令）" />
+        </div>
+        <div style="flex:1;">
+          <label>主家管理口令（查礼簿/导座位）</label>
+          <input name="adminPin" placeholder="如 8866（留空随机生成）" />
+        </div>
+      </div>
+
+      <label>新人邮箱（接收管理钥匙 & 1周年/5周年宾客祝福胶囊）</label>
+      <input name="ownerEmail" type="email" placeholder="couple@example.com" />
+
+      <label style="display:flex;align-items:center;gap:8px;margin-top:14px;font-weight:500;">
+        <input type="checkbox" name="darkroom" style="width:18px;height:18px;accent-color:var(--w-accent);" />
+        <span>开启「宾客胶片暗房」（婚礼次日由主家一键开灯揭晓全场抓拍）</span>
+      </label>
+
+      <button class="btn" id="submitBtn" type="submit">✨ 生成无广告婚礼手账</button>
+    </form>
+
+    <div id="result" class="card sans" style="display:none;"></div>
+  </div>
+
+  <script>
+    document.getElementById('prefix').textContent = `${location.host}/w/`;
+    const form = document.getElementById('createForm');
+    const result = document.getElementById('result');
+    const btn = document.getElementById('submitBtn');
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      btn.disabled = true;
+      btn.textContent = '正在装订专属请柬...';
+      const fd = new FormData(form);
+      const timeline = String(fd.get('timelineRaw') || '')
+        .split(/\r?\n/)
+        .map(line => line.trim())
+        .filter(Boolean)
+        .map(line => {
+          const m = line.match(/^(\S+)\s+(.+)$/);
+          return m ? { time: m[1], title: m[2] } : { time: '·', title: line };
+        });
+
+      const payload = {
+        groom: fd.get('groom'),
+        bride: fd.get('bride'),
+        slug: fd.get('slug'),
+        theme: fd.get('theme'),
+        eventDate: fd.get('eventDate'),
+        venue: fd.get('venue'),
+        address: fd.get('address'),
+        story: fd.get('story'),
+        timeline,
+        guestPin: fd.get('guestPin'),
+        adminPin: fd.get('adminPin'),
+        ownerEmail: fd.get('ownerEmail'),
+        darkroom: Boolean(fd.get('darkroom')),
+      };
+
+      try {
+        const res = await fetch('/api/wedding/create', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || '创建失败');
+
+        localStorage.setItem(`xi_admin_${data.slug}`, data.adminPin);
+        result.style.display = 'block';
+        result.innerHTML = `
+          <div style="text-align:center;">
+            <div class="seal" style="margin-bottom:8px;">囍</div>
+            <h2 style="margin:6px 0;font-family:Georgia,'Songti SC',serif;">婚礼手账已生成！</h2>
+            <p class="muted">请妥善保存主家管理口令：<b style="color:var(--w-accent);font-size:16px;">${data.adminPin}</b></p>
+            ${data.guestPin ? `<p class="muted">宾客访问口令：<b>${data.guestPin}</b></p>` : ''}
+            <a class="btn" href="${data.weddingUrl}">打开专属婚礼手账 →</a>
+          </div>
+        `;
+        result.scrollIntoView({ behavior: 'smooth' });
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '✨ 生成无广告婚礼手账';
+      }
+    });
+  </script>
+</body>
+</html>
