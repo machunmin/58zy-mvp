@@ -1,8 +1,9 @@
 import { GhostRoom, Env } from "./room";
+import { FireworkPlaza } from "./fireworks";
 import { sendResendEmail } from "./email";
 import { generateVibe } from "./ai";
 
-export { GhostRoom };
+export { GhostRoom, FireworkPlaza };
 
 const RESERVED_SLUGS = new Set(["www", "mail", "api", "admin", "app", "cdn", "static"]);
 const VALID_THEMES = new Set(["film", "forest", "y2k", "midnight"]);
@@ -17,7 +18,6 @@ function escapeHtml(str: string): string {
     .replace(/'/g, "&#39;");
 }
 
-// 从 /r/slug 路径或 ?room=slug 参数识别房间（不再依赖泛域名）
 function resolveRoomSlug(request: Request): { slug: string | null; isRoomPage: boolean } {
   const url = new URL(request.url);
   const pathMatch = url.pathname.match(/^\/r\/([a-z0-9-]+)\/?$/i);
@@ -50,9 +50,9 @@ async function checkIpRateLimit(db: D1Database, key: string, maxPerHour: number)
   return true;
 }
 
-async function ensureCapsulesTable(db: D1Database) {
-  await db
-    .prepare(
+async function ensureExtraTables(db: D1Database) {
+  await db.batch([
+    db.prepare(
       `CREATE TABLE IF NOT EXISTS capsules (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         room_slug TEXT NOT NULL,
@@ -63,19 +63,157 @@ async function ensureCapsulesTable(db: D1Database) {
         send_at INTEGER NOT NULL,
         sent INTEGER NOT NULL DEFAULT 0
       )`
-    )
-    .run();
+    ),
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS story_chapters (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        author TEXT NOT NULL,
+        source TEXT NOT NULL DEFAULT 'web',
+        content TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      )`
+    ),
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS firework_subs (
+        email TEXT PRIMARY KEY,
+        created_at INTEGER NOT NULL
+      )`
+    ),
+  ]);
+}
+
+function cleanEmailReplyText(raw: string): string {
+  return raw
+    .replace(/<[^>]+>/g, " ")
+    .split(/\r?\n/)
+    .filter((line) => !line.trim().startsWith(">") && !/^On .+ wrote:$/i.test(line.trim()))
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 400);
 }
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     try {
       const url = new URL(request.url);
-      const { slug, isRoomPage } = resolveRoomSlug(request);
 
       // ==========================================
-      // 分支 A：具体活动空间 (/r/slug 或 ?room=slug)
+      // 脑洞 #1：2027 跨年实时同步电子烟花墙 (/fireworks)
       // ==========================================
+      if (url.pathname === "/fireworks" && request.method === "GET") {
+        return env.ASSETS.fetch(new URL("/fireworks.html", request.url));
+      }
+      if (url.pathname.startsWith("/api/fireworks/")) {
+        if (url.pathname === "/api/fireworks/subscribe" && request.method === "POST") {
+          const body = (await request.json()) as { email?: string };
+          const email = (body.email || "").trim().toLowerCase();
+          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+            return Response.json({ error: "请输入有效邮箱" }, { status: 400 });
+          }
+          await ensureExtraTables(env.DB);
+          await env.DB.prepare(
+            "INSERT OR IGNORE INTO firework_subs (email, created_at) VALUES (?, ?)"
+          )
+            .bind(email, Date.now())
+            .run();
+          return Response.json({ ok: true });
+        }
+        if (url.pathname === "/api/fireworks/launch" && request.method === "POST") {
+          const ip = request.headers.get("cf-connecting-ip") || "local";
+          const ok = await checkIpRateLimit(env.DB, `fw:${ip}`, 40);
+          if (!ok) {
+            return Response.json({ error: "放烟花太快啦，慢点许愿～" }, { status: 429 });
+          }
+        }
+        const fwStub = env.FIREWORK_DO.get(env.FIREWORK_DO.idFromName("nye-2027"));
+        return fwStub.fetch(request);
+      }
+
+      // ==========================================
+      // 脑洞 #5：零界面“回邮件就能接龙小说” (/story & Resend Inbound Webhook)
+      // ==========================================
+      if (url.pathname === "/story" && request.method === "GET") {
+        return env.ASSETS.fetch(new URL("/story.html", request.url));
+      }
+      if (url.pathname === "/api/story" && request.method === "GET") {
+        await ensureExtraTables(env.DB);
+        const rows = await env.DB.prepare(
+          "SELECT id, author, source, content, created_at FROM story_chapters ORDER BY id ASC LIMIT 120"
+        ).all();
+        return Response.json({ chapters: rows.results || [] });
+      }
+      if (url.pathname === "/api/story" && request.method === "POST") {
+        const ip = request.headers.get("cf-connecting-ip") || "local";
+        const ok = await checkIpRateLimit(env.DB, `story:${ip}`, 20);
+        if (!ok) return Response.json({ error: "续写太快啦，歇一口气吧" }, { status: 429 });
+
+        const body = (await request.json()) as { author?: string; content?: string };
+        const author = (body.author || "神秘写手").trim().slice(0, 16) || "神秘写手";
+        const content = (body.content || "").trim().slice(0, 400);
+        if (content.length < 2) {
+          return Response.json({ error: "至少写两个字接着往下编吧～" }, { status: 400 });
+        }
+
+        await ensureExtraTables(env.DB);
+        await env.DB.prepare(
+          "INSERT INTO story_chapters (author, source, content, created_at) VALUES (?, 'web', ?, ?)"
+        )
+          .bind(author, content, Date.now())
+          .run();
+        const rows = await env.DB.prepare(
+          "SELECT id, author, source, content, created_at FROM story_chapters ORDER BY id ASC LIMIT 120"
+        ).all();
+        return Response.json({ ok: true, chapters: rows.results || [] });
+      }
+
+      // Resend email.received Webhook（收信仅含 email_id，需再拉取正文）
+      if (url.pathname === "/api/webhooks/resend-inbound" && request.method === "POST") {
+        const event = (await request.json().catch(() => null)) as {
+          type?: string;
+          data?: { email_id?: string; from?: string };
+        } | null;
+
+        if (event?.type === "email.received" && event.data?.email_id && env.RESEND_API_KEY) {
+          try {
+            const res = await fetch(
+              `https://api.resend.com/emails/receiving/${encodeURIComponent(event.data.email_id)}`,
+              {
+                headers: {
+                  Authorization: `Bearer ${env.RESEND_API_KEY.trim()}`,
+                  "User-Agent": "58zy-vip/1.0",
+                },
+              }
+            );
+            if (res.ok) {
+              const mail = (await res.json()) as {
+                from?: string;
+                text?: string;
+                html?: string;
+              };
+              const bodyText = cleanEmailReplyText(mail.text || mail.html || "");
+              if (bodyText.length >= 2) {
+                const rawFrom = mail.from || event.data.from || "神秘邮差";
+                const nick = rawFrom.replace(/<[^>]+>/g, "").replace(/["']/g, "").trim().slice(0, 16) || "匿名笔友";
+                await ensureExtraTables(env.DB);
+                await env.DB.prepare(
+                  "INSERT INTO story_chapters (author, source, content, created_at) VALUES (?, 'email', ?, ?)"
+                )
+                  .bind(nick, bodyText, Date.now())
+                  .run();
+              }
+            }
+          } catch (err) {
+            console.error("[Inbound Webhook Error]", err);
+          }
+        }
+        return Response.json({ received: true });
+      }
+
+      // ==========================================
+      // 常规 58 小时活动空间 (/r/slug 或 ?room=slug)
+      // ==========================================
+      const { slug, isRoomPage } = resolveRoomSlug(request);
       if (slug) {
         let roomRecord = await env.DB.prepare(
           "SELECT slug, title, status, expire_at, zine_json FROM rooms WHERE slug = ?"
@@ -129,7 +267,7 @@ export default {
             return Response.json({ error: "写下一句想说的话吧" }, { status: 400 });
           }
 
-          await ensureCapsulesTable(env.DB);
+          await ensureExtraTables(env.DB);
           const sendAt = Date.now() + days * 86_400_000;
           await env.DB.prepare(
             "INSERT INTO capsules (room_slug, room_title, author, email, message, send_at) VALUES (?, ?, ?, ?, ?, ?)"
@@ -167,7 +305,7 @@ export default {
       }
 
       // ==========================================
-      // 分支 B：固定二级域名官网 (go.58zy.vip)
+      // 固定二级域名官网 (go.58zy.vip)
       // ==========================================
       if (url.pathname === "/" && request.method === "GET") {
         return env.ASSETS.fetch(new URL("/home.html", request.url));
@@ -286,7 +424,7 @@ export default {
                 <h2 style="margin-top:0;">✨「${escapeHtml(title)}」已上线</h2>
                 <p>专属访问地址：<br><a href="${escapeHtml(roomUrl)}" style="color:#D95D39;font-weight:bold;">${escapeHtml(roomUrl)}</a></p>
                 <p>管理员密钥（请妥善保存）：<code style="background:#fff;padding:4px 8px;border-radius:6px;">${escapeHtml(adminToken)}</code></p>
-                <p style="font-size:13px;color:#666;">倒计时结束后，应用将自动销毁并把《数字纪念报》寄送到参与者的邮箱。</p>
+                <p style="font-size:13px;color:#666;">倒计时结束后，应用将自动销毁并把《数字纪念报》与《电影分镜卡》寄送到参与者的邮箱。</p>
               </div>
             `,
           });
@@ -310,7 +448,7 @@ export default {
   },
 
   async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
-    await ensureCapsulesTable(env.DB);
+    await ensureExtraTables(env.DB);
     const now = Date.now();
 
     const due = await env.DB.prepare(
@@ -348,6 +486,7 @@ export default {
     }
 
     const thirtyDaysAgo = now - 30 * 86_400_000;
+    const sixtyDaysAgo = now - 60 * 86_400_000;
     const sevenDaysAgoStr = new Date(now - 7 * 86_400_000).toISOString().slice(0, 10);
 
     await env.DB.batch([
@@ -355,6 +494,10 @@ export default {
       env.DB.prepare("DELETE FROM rate_limits WHERE reset_at < ?").bind(now),
       env.DB.prepare("DELETE FROM email_quota WHERE day < ?").bind(sevenDaysAgoStr),
       env.DB.prepare("DELETE FROM capsules WHERE sent = 1"),
+      env.DB.prepare("DELETE FROM firework_subs WHERE created_at < ?").bind(sixtyDaysAgo),
+      env.DB.prepare(
+        "DELETE FROM story_chapters WHERE id NOT IN (SELECT id FROM story_chapters ORDER BY id DESC LIMIT 120)"
+      ),
     ]);
   },
 } satisfies ExportedHandler<Env>;
