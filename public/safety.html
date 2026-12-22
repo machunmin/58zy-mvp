@@ -828,7 +828,7 @@
       } else {
         rawHtml = document.getElementById('previewBox').innerHTML
           .replace(/<mark[^>]*>([\s\S]*?)<\/mark>/g, '$1')
-          .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, '<p style="text-align:center;margin:8pt 0 16pt;"><b style="font-size:18pt;">$1</b></p>')
+          .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, '<p style="text-align:center;font-size:18pt;margin:6pt 0 16pt;"><b>$1</b></p>')
           .replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, '<p style="text-align:left;margin:12pt 0 6pt;"><b style="font-size:14pt;">$1</b></p>')
           .replace(/<p([^>]*)>([\s\S]*?)<\/p>/gi, (_, attrs, inner) => {
             if (/text-align:(center|right)/i.test(attrs)) return `<p${attrs}>${inner}</p>`;
@@ -859,7 +859,7 @@
             body { font-family: FangSong, "Songti SC", serif; font-size: 14pt; line-height: 1.75; color:#000; }
             table { border-collapse:collapse; width:100%; margin:10pt 0; font-size:10.5pt; }
           </style>
-        </head><body>${rawHtml}</body></html>`;
+        </head><body><p style="margin:0;font-size:2pt;line-height:2pt;">&nbsp;</p>${rawHtml}</body></html>`;
 
       const blob = new Blob(['\uFEFF', docHtml], { type: 'application/msword;charset=utf-8' });
       const url = URL.createObjectURL(blob);
