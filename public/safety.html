@@ -184,7 +184,7 @@
           <label>今年最典型的一件实事（月份/车间/违章或险情处置）</label>
           <textarea id="realCase" rows="2" placeholder="例：6月PVC二期大修中，当场叫停外委队伍2起未复测氧含量进受限空间作业，罚款并停工复训。"></textarea>
           <label>今年还没彻底根治的一块硬骨头</label>
-          <textarea id="realPain" rows="2" placeholder="例：热电老旧蒸汽管线部分弯头减薄严重，受停产窗口限制尚有3处待明年春检更换。"></textarea>
+          <textarea id="realPain" rows="2" placeholder="例：热电老旧蒸汽管线部分弯头腐蚀减薄严重，受停产窗口限制尚有3处待明年春检更换。"></textarea>
           <label>关键指标同比说明（选填，无数据可空）</label>
           <input id="yoyNote" placeholder="例：事故起数同比持平，一般隐患总数同比下降11.4%" />
         </div>
@@ -301,7 +301,6 @@
       </details>
     </div>
 
-    <!-- 右侧：实时公文预览 + 去 AI 味体检 + 导出 -->
     <div class="right-sticky">
       <div class="toolbar no-print">
         <button class="btn" onclick="exportWordDoc()">📄 导出 Word 公文 (.doc)</button>
@@ -349,7 +348,6 @@
       'signDept', 'reviewer', 'signDate'
     ];
 
-    // 双黑名单：既抓 AI 味，也抓过头粗糙大白话
     const CLICHE_MAP = {
       '全面深化': '扎实推进',
       '显著提升': '明显提高',
@@ -384,7 +382,6 @@
     };
 
     let selectedHazards = new Set(HAZARDS);
-    // customMode: '' (标准) | 'prose' (只替二三四节正文) | 'problem' (只替三四节) | 'full' (PPT/发言稿/全文手改)
     let customMode = '';
     let customText = '';
     let editMode = false;
@@ -816,7 +813,7 @@
       let rawHtml = '';
       if (editMode) {
         const lines = document.getElementById('rawEditor').value.split(/\r?\n/);
-        rawHtml = `<p style="text-align:center;margin:8pt 0 16pt;"><b style="font-size:18pt;">${esc(lines[0] || '')}</b></p>` +
+        rawHtml = `<p style="text-align:center;margin:8pt 0 16pt;"><b style="font-size:18pt;">${esc(lines[0] || '')}</b></p><p style="margin:0;">&nbsp;</p>` +
           lines.slice(1).map(l => {
             const t = l.trim();
             if (!t) return '';
@@ -828,10 +825,10 @@
       } else {
         rawHtml = document.getElementById('previewBox').innerHTML
           .replace(/<mark[^>]*>([\s\S]*?)<\/mark>/g, '$1')
-          .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, '<p style="text-align:center;font-size:18pt;margin:6pt 0 16pt;"><b>$1</b></p>')
+          .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, '<p style="text-align:center;margin:6pt 0 16pt;"><b style="font-size:18pt;">$1</b></p><p style="margin:0;">&nbsp;</p>')
           .replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, '<p style="text-align:left;margin:12pt 0 6pt;"><b style="font-size:14pt;">$1</b></p>')
           .replace(/<p([^>]*)>([\s\S]*?)<\/p>/gi, (_, attrs, inner) => {
-            if (/text-align:(center|right)/i.test(attrs)) return `<p${attrs}>${inner}</p>`;
+            if (/text-align:(center|right)/i.test(attrs) || inner === '&nbsp;') return `<p${attrs}>${inner}</p>`;
             return `<p style="text-align:left;margin:4pt 0;">&#12288;&#12288;${inner}</p>`;
           })
           .replace(/<div class="sign-block"[^>]*>/gi, '<p style="margin:14pt 0 0;"></p>')
