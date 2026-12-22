@@ -3,6 +3,7 @@ import { FireworkPlaza } from "./fireworks";
 import { sendResendEmail } from "./email";
 import { generateVibe, publishStoryVolume } from "./ai";
 import { ensureWeddingTables, handleWeddingRequest } from "./wedding";
+import { handleSafetyRequest } from "./safety";
 
 export { GhostRoom, FireworkPlaza };
 
@@ -253,6 +254,14 @@ export default {
     try {
       const url = new URL(request.url);
       const host = url.hostname.toLowerCase();
+      // 化工安环总结工作台（纯本地隐私不落库）
+      if (
+        url.pathname === "/safety" ||
+        url.pathname === "/safety/" ||
+        url.pathname.startsWith("/api/safety/")
+      ) {
+        return handleSafetyRequest(request, env);
+      }
 
       // ==========================================
       // 独立婚礼品牌域名：xi.58zy.vip（彻底隔离）
