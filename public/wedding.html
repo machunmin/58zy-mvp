@@ -6,17 +6,44 @@
   <meta name="robots" content="noindex,nofollow" />
   <title>囍 · 专属婚礼手账</title>
   <link rel="stylesheet" href="/wedding.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 </head>
 <body>
   <div class="wrap" id="app">
     <p class="muted sans" style="text-align:center;padding:60px 0;">正在展开请柬...</p>
   </div>
+
+  <!-- 二维码扫码入席弹窗 -->
+  <div id="qrModal" style="display:none;position:fixed;inset:0;background:rgba(20,16,14,0.62);backdrop-filter:blur(4px);z-index:120;align-items:center;justify-content:center;padding:20px;" onclick="if(event.target===this)closeQrModal()">
+    <div class="card sans" style="max-width:340px;width:100%;text-align:center;margin:0;padding:24px 20px;">
+      <div class="seal" style="margin-bottom:8px;">囍</div>
+      <div id="qrModalTitle" style="font-family:Georgia,'Songti SC',serif;font-size:20px;font-weight:700;"></div>
+      <div id="qrModalMeta" class="muted" style="font-size:12px;margin:4px 0 14px;"></div>
+      <div id="qrModalCanvas" style="display:inline-block;padding:12px;background:#fff;border:1px solid var(--w-border);border-radius:12px;"></div>
+      <div class="muted" style="font-size:12px;margin-top:10px;">微信 / 相机扫一扫，直达请柬与桌号查询</div>
+      <div id="qrModalUrl" class="muted" style="font-size:11px;margin-top:4px;word-break:break-all;"></div>
+      <button class="btn" onclick="downloadWeddingTableCard()">🖼️ 下载桌牌二维码海报 (PNG)</button>
+      <div class="row" style="margin-top:8px;">
+        <button class="btn btn-ghost btn-sm" style="flex:1;" onclick="copyInviteUrl()">📋 复制链接</button>
+        <button class="btn btn-dark btn-sm" style="flex:1;" onclick="closeQrModal()">关闭</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
   <script>
     const m = location.pathname.match(/^\/w\/([a-z0-9-]+)\/?$/i);
     const SLUG = m ? m[1].toLowerCase() : 'demo';
     const API = `/api/wedding/${encodeURIComponent(SLUG)}`;
+
+    // 扫描带 ?pin= 的桌牌二维码：自动记住口令并擦除地址栏参数防外泄
+    const urlParams = new URLSearchParams(location.search);
+    const pinFromUrl = urlParams.get('pin');
+    if (pinFromUrl) {
+      localStorage.setItem(`xi_guest_${SLUG}`, pinFromUrl.trim());
+      history.replaceState(null, '', location.pathname);
+    }
 
     let wState = null;
     let adminData = null;
@@ -36,6 +63,120 @@
       el.style.display = 'block';
       clearTimeout(el._t);
       el._t = setTimeout(() => { el.style.display = 'none'; }, 2800);
+    }
+
+    function getQrTargetUrl() {
+      const base = `${location.origin}/w/${SLUG}`;
+      return guestPin ? `${base}?pin=${encodeURIComponent(guestPin)}` : base;
+    }
+
+    function renderQrInto(el, text, size = 200) {
+      el.innerHTML = '';
+      if (window.QRCode) {
+        new QRCode(el, {
+          text,
+          width: size,
+          height: size,
+          colorDark: '#241F1C',
+          colorLight: '#FFFFFF',
+          correctLevel: QRCode.CorrectLevel.M,
+        });
+      } else {
+        const img = document.createElement('img');
+        img.src = `https://quickchart.io/qr?size=${size * 2}&margin=2&text=${encodeURIComponent(text)}`;
+        img.style.width = `${size}px`;
+        img.style.height = `${size}px`;
+        img.style.display = 'block';
+        el.appendChild(img);
+      }
+    }
+
+    async function getQrDrawable(containerEl) {
+      const c = containerEl?.querySelector('canvas');
+      if (c) return c;
+      const im = containerEl?.querySelector('img');
+      if (!im) return null;
+      return new Promise((res) => {
+        if (im.complete) return res(im);
+        im.onload = () => res(im);
+        im.onerror = () => res(null);
+      });
+    }
+
+    function openQrModal() {
+      if (!wState) return;
+      const targetUrl = getQrTargetUrl();
+      document.getElementById('qrModalTitle').textContent = `${wState.groom} & ${wState.bride}`;
+      document.getElementById('qrModalMeta').textContent = `${wState.eventDate} · ${wState.venue}`;
+      document.getElementById('qrModalUrl').textContent = `${location.origin}/w/${SLUG}`;
+      renderQrInto(document.getElementById('qrModalCanvas'), targetUrl, 200);
+      document.getElementById('qrModal').style.display = 'flex';
+    }
+
+    function closeQrModal() {
+      document.getElementById('qrModal').style.display = 'none';
+    }
+
+    async function copyInviteUrl() {
+      await navigator.clipboard.writeText(`${location.origin}/w/${SLUG}`);
+      showToast('邀请链接已复制！');
+    }
+
+    async function downloadWeddingTableCard() {
+      if (!wState) return;
+      const qrEl = document.getElementById('qrModalCanvas');
+      const qrSrc = await getQrDrawable(qrEl);
+      if (!qrSrc) return showToast('二维码加载中，请稍候再点');
+
+      const W = 720, H = 980;
+      const canvas = document.createElement('canvas');
+      canvas.width = W; canvas.height = H;
+      const ctx = canvas.getContext('2d');
+
+      ctx.fillStyle = '#F7F3EA'; ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = '#E5DCCB'; ctx.lineWidth = 4; ctx.strokeRect(24, 24, W - 48, H - 48);
+      ctx.lineWidth = 1.5; ctx.strokeRect(36, 36, W - 72, H - 72);
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#A63429';
+      ctx.strokeStyle = '#A63429'; ctx.lineWidth = 3;
+      ctx.strokeRect(W / 2 - 34, 86, 68, 68);
+      ctx.font = 'bold 40px Georgia, "Songti SC", serif';
+      ctx.fillText('囍', W / 2, 134);
+
+      ctx.fillStyle = '#241F1C';
+      ctx.font = 'bold 52px Georgia, "Songti SC", serif';
+      ctx.fillText(`${wState.groom}  &  ${wState.bride}`, W / 2, 232);
+
+      ctx.fillStyle = '#70665C';
+      ctx.font = '24px -apple-system, "PingFang SC", sans-serif';
+      ctx.fillText(wState.eventDate, W / 2, 282);
+      ctx.fillText(wState.venue, W / 2, 320);
+
+      const qSize = 360;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(W / 2 - qSize / 2 - 22, 376, qSize + 44, qSize + 44);
+      ctx.strokeStyle = '#E5DCCB'; ctx.lineWidth = 2;
+      ctx.strokeRect(W / 2 - qSize / 2 - 22, 376, qSize + 44, qSize + 44);
+      ctx.drawImage(qrSrc, W / 2 - qSize / 2, 398, qSize, qSize);
+
+      ctx.fillStyle = '#241F1C';
+      ctx.font = 'bold 26px -apple-system, "PingFang SC", sans-serif';
+      ctx.fillText('微信扫码入席', W / 2, 834);
+
+      ctx.fillStyle = '#70665C';
+      ctx.font = '22px -apple-system, "PingFang SC", sans-serif';
+      ctx.fillText('查桌号 · 传现场抓拍 · 留周年祝福', W / 2, 874);
+
+      ctx.fillStyle = '#9A8F82';
+      ctx.font = '18px ui-monospace, monospace';
+      ctx.fillText(`${location.host}/w/${SLUG}`, W / 2, 916);
+
+      const url = canvas.toDataURL('image/png');
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${wState.groom}-${wState.bride}-桌牌二维码.png`;
+      a.click();
     }
 
     function authHeaders(extra = {}) {
@@ -82,7 +223,6 @@
       });
     }
 
-    // ================= 邀请口令门禁 =================
     function renderGuestLock() {
       document.body.dataset.theme = wState.theme || 'ink';
       document.title = `${wState.groom} & ${wState.bride} · 婚礼手账`;
@@ -105,7 +245,6 @@
       await loadState();
     }
 
-    // ================= 主界面渲染 =================
     function renderPage() {
       document.body.dataset.theme = wState.theme || 'ink';
       document.title = `${wState.groom} & ${wState.bride} · 婚礼手账`;
@@ -182,7 +321,7 @@
               </label>
             </div>
             ${!isDarkHidden && (wState.photos || []).length ? `
-              <button class="btn btn-dark" id="posterBtn" onclick="generateWeddingPoster()">🎨 生成婚礼特刊长图（微信长按保存）</button>
+              <button class="btn btn-dark" id="posterBtn" onclick="generateWeddingPoster()">🎨 生成婚礼特刊长图（含二维码）</button>
               <div id="posterOut" style="display:none;margin-top:12px;"></div>
             ` : ''}
           </div>
@@ -245,6 +384,7 @@
           <div class="meta-line sans">${esc(wState.venue)}</div>
           ${wState.story ? `<p class="story-text">${esc(wState.story)}</p>` : ''}
           <div class="row no-print" style="justify-content:center;margin-top:14px;">
+            <button class="btn btn-sm" onclick="openQrModal()">📱 扫码入席</button>
             <button class="btn btn-ghost btn-sm" onclick="shareInvite()">💌 分享请柬</button>
           </div>
         </div>
@@ -268,7 +408,6 @@
       const totalYuan = gifts.reduce((s, g) => s + Number(g.amount_yuan || 0), 0);
       const maleYuan = gifts.filter(g => g.side === '男方').reduce((s, g) => s + Number(g.amount_yuan || 0), 0);
       const femaleYuan = gifts.filter(g => g.side === '女方').reduce((s, g) => s + Number(g.amount_yuan || 0), 0);
-
       const totalAttendees = (adminData.rsvps || []).reduce((s, r) => s + Number(r.guests_count || 1), 0);
 
       const ocrHtml = ocrDraft.length ? `
@@ -302,6 +441,14 @@
           🔒 <b>合规与隐私承诺：</b>本礼簿仅用于主家线下记账对礼，平台绝不经手任何线上收款。云端 60 天后自动销毁，请及时导出 Excel 留存。
         </div>
 
+        <div class="card sans" style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+          <div>
+            <div style="font-weight:700;font-size:14px;">📱 现场桌牌二维码</div>
+            <div class="muted" style="font-size:12px;">一键生成带新人姓名与日期的打印海报</div>
+          </div>
+          <button class="btn btn-dark btn-sm" style="white-space:nowrap;" onclick="openQrModal()">打开 / 下载</button>
+        </div>
+
         ${wState.darkroom && !adminData.revealed ? `
           <div class="card sans" style="text-align:center;">
             <div style="font-weight:700;margin-bottom:6px;">🎞️ 暗房胶片尚未揭晓</div>
@@ -309,7 +456,6 @@
           </div>
         ` : ''}
 
-        <!-- 手写红纸礼簿 OCR 与导出 Excel -->
         <div class="card sans">
           <div class="card-title" style="font-family:Georgia,'Songti SC',serif;">
             <span>📕 电子礼簿管理</span>
@@ -363,7 +509,6 @@
           </table>
         </div>
 
-        <!-- 批量导入座位 -->
         <div class="card sans">
           <div class="card-title" style="font-family:Georgia,'Songti SC',serif;">
             <span>🪑 座位表导入（现有 ${(adminData.seats || []).length} 位）</span>
@@ -372,7 +517,6 @@
           <button class="btn btn-dark btn-sm" style="margin-top:8px;" onclick="importSeats()">批量导入座位</button>
         </div>
 
-        <!-- RSVP 汇总 -->
         <div class="card sans">
           <div class="card-title" style="font-family:Georgia,'Songti SC',serif;">
             <span>👥 RSVP 统计（共 ${totalAttendees} 人出席）</span>
@@ -389,10 +533,7 @@
 
     function switchTab(t) {
       currentTab = t;
-      if (t === 'admin' && adminPin && !adminData) {
-        loadAdmin();
-        return;
-      }
+      if (t === 'admin' && adminPin && !adminData) { loadAdmin(); return; }
       renderPage();
     }
 
@@ -411,8 +552,7 @@
         adminData = await apiFetch('/admin/dashboard');
         renderPage();
       } catch (err) {
-        adminData = null;
-        adminPin = '';
+        adminData = null; adminPin = '';
         localStorage.removeItem(`xi_admin_${SLUG}`);
         renderPage();
         showToast(err.message);
@@ -571,7 +711,6 @@
       } catch (err) { alert(err.message); }
     }
 
-    // 导出带 UTF-8 BOM 的 CSV（Excel 打开中文不乱码）
     function exportGiftsCsv() {
       const gifts = adminData?.gifts || [];
       if (!gifts.length) return showToast('礼簿暂无记录');
@@ -622,8 +761,16 @@
           });
           if (im) loaded.push({ img: im, author: p.author, caption: p.caption });
         }
+
+        // 临时生成底部二维码
+        const tmpQr = document.createElement('div');
+        tmpQr.style.position = 'fixed'; tmpQr.style.left = '-9999px';
+        document.body.appendChild(tmpQr);
+        renderQrInto(tmpQr, getQrTargetUrl(), 180);
+        const qrSrc = await getQrDrawable(tmpQr);
+
         const W = 860, PAD = 48, cw = W - PAD * 2;
-        let H = 290 + loaded.reduce((s, lp) => s + Math.round((cw - 40) * (lp.img.height / lp.img.width)) + 90, 0) + 110;
+        let H = 290 + loaded.reduce((s, lp) => s + Math.round((cw - 40) * (lp.img.height / lp.img.width)) + 90, 0) + 270;
         const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H;
         const ctx = canvas.getContext('2d');
         ctx.fillStyle = '#F7F3EA'; ctx.fillRect(0, 0, W, H);
@@ -647,15 +794,26 @@
           ctx.fillText(lp.caption ? `“${lp.caption}” · ${lp.author}` : lp.author, W / 2, y + ih + 46);
           y += ih + 90;
         }
+
+        if (qrSrc) {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(W / 2 - 84, y, 168, 168);
+          ctx.strokeStyle = '#E5DCCB'; ctx.lineWidth = 2;
+          ctx.strokeRect(W / 2 - 84, y, 168, 168);
+          ctx.drawImage(qrSrc, W / 2 - 74, y + 10, 148, 148);
+          y += 196;
+        }
+        document.body.removeChild(tmpQr);
+
         ctx.fillStyle = '#9A8F82'; ctx.font = '18px Georgia, serif';
-        ctx.fillText('愿执子之手 · 与子偕老', W / 2, H - 56);
+        ctx.fillText('扫码重温婚礼手账 · 愿执子之手 与子偕老', W / 2, y + 12);
 
         const url = canvas.toDataURL('image/png');
         const out = document.getElementById('posterOut');
         out.style.display = 'block';
         out.innerHTML = `<div class="muted" style="font-size:12px;margin-bottom:6px;">📱 长按图片即可保存到相册（微信支持）</div><img src="${url}" style="width:100%;border-radius:10px;border:1px solid var(--w-border);" /><a class="btn" href="${url}" download="${esc(SLUG)}-wedding-zine.png">💾 下载高清长图</a>`;
       } catch (err) { alert(err.message); }
-      finally { btn.disabled = false; btn.textContent = '🎨 生成婚礼特刊长图（微信长按保存）'; }
+      finally { btn.disabled = false; btn.textContent = '🎨 生成婚礼特刊长图（含二维码）'; }
     }
 
     loadState();
