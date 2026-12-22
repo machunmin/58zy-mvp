@@ -816,34 +816,34 @@
       let rawHtml = '';
       if (editMode) {
         const lines = document.getElementById('rawEditor').value.split(/\r?\n/);
-        rawHtml = `<p align="center" style="margin:8pt 0 16pt;"><font face="黑体" size="5"><b>${esc(lines[0] || '')}</b></font></p>` +
+        rawHtml = `<p style="text-align:center;margin:8pt 0 16pt;"><b style="font-size:18pt;">${esc(lines[0] || '')}</b></p>` +
           lines.slice(1).map(l => {
             const t = l.trim();
             if (!t) return '';
             if (/^[一二三四五]、/.test(t) || /^附表/.test(t)) {
-              return `<p align="left" style="margin:12pt 0 6pt;"><font face="黑体" size="3"><b>${esc(t)}</b></font></p>`;
+              return `<p style="text-align:left;margin:12pt 0 6pt;"><b style="font-size:14pt;">${esc(t)}</b></p>`;
             }
-            return `<p style="margin:4pt 0;">&#12288;&#12288;${esc(t)}</p>`;
+            return `<p style="text-align:left;margin:4pt 0;">&#12288;&#12288;${esc(t)}</p>`;
           }).join('');
       } else {
         rawHtml = document.getElementById('previewBox').innerHTML
           .replace(/<mark[^>]*>([\s\S]*?)<\/mark>/g, '$1')
-          .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, '<p align="center" style="margin:8pt 0 16pt;"><font face="黑体" size="5"><b>$1</b></font></p>')
-          .replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, '<p align="left" style="margin:12pt 0 6pt;"><font face="黑体" size="3"><b>$1</b></font></p>')
+          .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, '<p style="text-align:center;margin:8pt 0 16pt;"><b style="font-size:18pt;">$1</b></p>')
+          .replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, '<p style="text-align:left;margin:12pt 0 6pt;"><b style="font-size:14pt;">$1</b></p>')
           .replace(/<p([^>]*)>([\s\S]*?)<\/p>/gi, (_, attrs, inner) => {
-            if (/align="(center|right|left)"/i.test(attrs)) return `<p${attrs}>${inner}</p>`;
-            return `<p style="margin:4pt 0;">&#12288;&#12288;${inner}</p>`;
+            if (/text-align:(center|right)/i.test(attrs)) return `<p${attrs}>${inner}</p>`;
+            return `<p style="text-align:left;margin:4pt 0;">&#12288;&#12288;${inner}</p>`;
           })
           .replace(/<div class="sign-block"[^>]*>/gi, '<p style="margin:14pt 0 0;"></p>')
-          .replace(/<div[^>]*>([\s\S]*?)<\/div>/gi, '<p align="right" style="margin:3pt 0;">$1</p>')
+          .replace(/<div[^>]*>([\s\S]*?)<\/div>/gi, '<p style="text-align:right;margin:3pt 0;">$1</p>')
           .replace(/<\/div>/gi, '')
           .replace(/<\/?(thead|tbody)[^>]*>/gi, '')
           .replace(/<table[^>]*>/gi, '<table border="1" cellspacing="0" cellpadding="5" style="border-collapse:collapse;width:100%;border:1pt solid #000;margin:10pt 0;font-size:10.5pt;">')
-          .replace(/<th[^>]*>([\s\S]*?)<\/th>/gi, '<td align="center" bgcolor="#F1F5F9" style="border:1pt solid #000;background:#F1F5F9;padding:5pt 6pt;text-align:center;"><b>$1</b></td>')
+          .replace(/<th[^>]*>([\s\S]*?)<\/th>/gi, '<td bgcolor="#F1F5F9" style="border:1pt solid #000;background:#F1F5F9;padding:5pt 6pt;text-align:center;"><b>$1</b></td>')
           .replace(/<td([^>]*)>/gi, (_, attrs) => {
             const alignMatch = attrs.match(/text-align\s*:\s*(left|right|center)/i);
             const ta = alignMatch ? alignMatch[1] : 'center';
-            return `<td align="${ta}" style="border:1pt solid #000;padding:5pt 6pt;text-align:${ta};">`;
+            return `<td style="border:1pt solid #000;padding:5pt 6pt;text-align:${ta};">`;
           });
       }
       radarHighlight = oldHl;
@@ -856,8 +856,8 @@
         <head><meta charset="utf-8" />
           <style>
             @page { size: A4; margin: 2.5cm 2.4cm; }
-            body { font-family: "仿宋_GB2312","FangSong","Songti SC",serif; font-size: 14pt; line-height: 1.75; color:#000; }
-            table { border-collapse:collapse; width:100%; margin:10pt 0; font-size:10.5pt; font-family:"宋体","SimSun",serif; }
+            body { font-family: FangSong, "Songti SC", serif; font-size: 14pt; line-height: 1.75; color:#000; }
+            table { border-collapse:collapse; width:100%; margin:10pt 0; font-size:10.5pt; }
           </style>
         </head><body>${rawHtml}</body></html>`;
 
