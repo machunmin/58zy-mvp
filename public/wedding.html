@@ -1,0 +1,664 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="robots" content="noindex,nofollow" />
+  <title>囍 · 专属婚礼手账</title>
+  <link rel="stylesheet" href="/wedding.css" />
+</head>
+<body>
+  <div class="wrap" id="app">
+    <p class="muted sans" style="text-align:center;padding:60px 0;">正在展开请柬...</p>
+  </div>
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const m = location.pathname.match(/^\/w\/([a-z0-9-]+)\/?$/i);
+    const SLUG = m ? m[1].toLowerCase() : 'demo';
+    const API = `/api/wedding/${encodeURIComponent(SLUG)}`;
+
+    let wState = null;
+    let adminData = null;
+    let ocrDraft = [];
+    let currentTab = 'invite';
+    let guestPin = localStorage.getItem(`xi_guest_${SLUG}`) || '';
+    let adminPin = localStorage.getItem(`xi_admin_${SLUG}`) || '';
+    let giftFilter = '';
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.style.display = 'block';
+      clearTimeout(el._t);
+      el._t = setTimeout(() => { el.style.display = 'none'; }, 2800);
+    }
+
+    function authHeaders(extra = {}) {
+      const h = { ...extra };
+      if (guestPin) h['x-guest-pin'] = guestPin;
+      if (adminPin) h['x-admin-pin'] = adminPin;
+      return h;
+    }
+
+    async function apiFetch(sub, opts = {}) {
+      const res = await fetch(`${API}${sub}`, {
+        ...opts,
+        headers: authHeaders(opts.headers || {}),
+      });
+      const raw = await res.text();
+      let data;
+      try { data = JSON.parse(raw); } catch { throw new Error('网络或服务端异常'); }
+      if (!res.ok) throw new Error(data.error || '操作失败');
+      return data;
+    }
+
+    function compressImage(file, maxW = 480, quality = 0.6, forceJpeg = false) {
+      return new Promise((resolve, reject) => {
+        const objUrl = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+          const scale = Math.min(1, maxW / img.width);
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          URL.revokeObjectURL(objUrl);
+          if (!forceJpeg) {
+            const webp = canvas.toDataURL('image/webp', quality);
+            if (webp.startsWith('data:image/webp')) { resolve(webp); return; }
+          }
+          resolve(canvas.toDataURL('image/jpeg', quality));
+        };
+        img.onerror = () => { URL.revokeObjectURL(objUrl); reject(new Error('图片读取失败')); };
+        img.src = objUrl;
+      });
+    }
+
+    // ================= 邀请口令门禁 =================
+    function renderGuestLock() {
+      document.body.dataset.theme = wState.theme || 'ink';
+      document.title = `${wState.groom} & ${wState.bride} · 婚礼手账`;
+      document.getElementById('app').innerHTML = `
+        <div class="hero" style="margin-top:40px;">
+          <div class="seal">囍</div>
+          <div class="couple">${esc(wState.groom)}<span class="amp">&amp;</span>${esc(wState.bride)}</div>
+          <p class="muted sans">本婚礼手账已开启家庭隐私保护，请输入邀请口令查阅</p>
+          <div style="max-width:260px;margin:16px auto 0;">
+            <input id="pinInput" placeholder="输入邀请口令" style="text-align:center;letter-spacing:4px;" />
+            <button class="btn" onclick="submitGuestPin()">启封请柬</button>
+          </div>
+        </div>
+      `;
+    }
+
+    async function submitGuestPin() {
+      guestPin = document.getElementById('pinInput').value.trim();
+      localStorage.setItem(`xi_guest_${SLUG}`, guestPin);
+      await loadState();
+    }
+
+    // ================= 主界面渲染 =================
+    function renderPage() {
+      document.body.dataset.theme = wState.theme || 'ink';
+      document.title = `${wState.groom} & ${wState.bride} · 婚礼手账`;
+
+      let tabContent = '';
+      if (currentTab === 'invite') {
+        tabContent = `
+          <div class="card">
+            <div class="card-title"><span>当日流程</span><span class="muted sans" style="font-size:11px;">TIMELINE</span></div>
+            ${(wState.timeline || []).map(t => `
+              <div class="timeline-item">
+                <div class="t-time">${esc(t.time)}</div>
+                <div>${esc(t.title)}</div>
+              </div>
+            `).join('')}
+            ${wState.address ? `
+              <button class="btn btn-ghost btn-sm" style="width:100%;margin-top:12px;" onclick="copyAddress()">
+                📍 复制地址：${esc(wState.address)}
+              </button>
+            ` : ''}
+          </div>
+
+          <div class="card sans">
+            <div class="card-title" style="font-family:Georgia,'Songti SC',serif;">
+              <span>🔍 输入姓名查桌号</span>
+            </div>
+            <div class="row">
+              <input id="seatSearch" placeholder="输入您的姓名（如：张三）" />
+              <button class="btn btn-sm" style="white-space:nowrap;" onclick="findSeat()">查询</button>
+            </div>
+            <div id="seatResult"></div>
+          </div>
+
+          <div class="card sans">
+            <div class="card-title" style="font-family:Georgia,'Songti SC',serif;">
+              <span>✉️ 出席回执 · RSVP</span>
+            </div>
+            <div class="row">
+              <input id="rsvpName" placeholder="您的姓名" style="flex:1.4;" />
+              <input id="rsvpCount" type="number" min="1" max="20" value="1" placeholder="人数" style="flex:0.6;" />
+            </div>
+            <input id="rsvpDiet" placeholder="忌口 / 儿童座椅等备注（选填）" style="margin-top:8px;" />
+            <textarea id="rsvpBless" rows="2" placeholder="留下一句给新人的祝福..." style="margin-top:8px;"></textarea>
+            <button class="btn" id="rsvpBtn" onclick="submitRsvp()">确认提交回执</button>
+          </div>
+
+          ${(wState.blessings || []).length ? `
+            <div class="card sans">
+              <div class="card-title" style="font-family:Georgia,'Songti SC',serif;"><span>💌 亲友祝福</span></div>
+              ${wState.blessings.map(b => `
+                <div style="padding:8px 0;border-bottom:1px dashed var(--w-border);">
+                  <b style="color:var(--w-accent);font-size:13px;">${esc(b.guest_name)}</b>
+                  <div style="margin-top:2px;font-size:14px;">${esc(b.blessing)}</div>
+                </div>
+              `).join('')}
+            </div>
+          ` : ''}
+        `;
+      } else if (currentTab === 'photos') {
+        const isDarkHidden = wState.darkroom && !wState.revealed;
+        tabContent = `
+          <div class="card sans">
+            <div class="card-title" style="font-family:Georgia,'Songti SC',serif;">
+              <span>📸 宾客视角胶片墙</span>
+              <span class="muted" style="font-size:11px;">${(wState.photos || []).length} / 20</span>
+            </div>
+            <p class="muted" style="margin:0 0 10px;">
+              ${isDarkHidden ? '本场婚礼已开启「暗房延迟显影」，上传后暂存加密暗房，静待新人一键开灯揭晓全场抓拍。' : '拍下新人看不见的温暖角落——父母笑泪、挚友举杯、现场花絮。'}
+            </p>
+            <input id="photoAuthor" placeholder="您的署名（选填）" value="${esc(localStorage.getItem('xi_nick') || '')}" style="margin-bottom:8px;" />
+            <div class="row">
+              <label class="btn" style="margin:0;cursor:pointer;">
+                📷 上传现场抓拍 <input type="file" accept="image/*" hidden onchange="uploadWeddingPhoto(this)" />
+              </label>
+            </div>
+            ${!isDarkHidden && (wState.photos || []).length ? `
+              <button class="btn btn-dark" id="posterBtn" onclick="generateWeddingPoster()">🎨 生成婚礼特刊长图（微信长按保存）</button>
+              <div id="posterOut" style="display:none;margin-top:12px;"></div>
+            ` : ''}
+          </div>
+          ${(wState.photos || []).map((p, idx) => p.locked ? `
+            <div class="darkroom-box sans">
+              <div style="font-size:20px;">🎞️</div>
+              <div style="font-weight:700;margin-top:4px;">FILM #${String(wState.photos.length - idx).padStart(2, '0')} · 待开灯显影</div>
+              <div style="font-size:12px;opacity:.78;margin-top:2px;">来自 ${esc(p.author)}</div>
+            </div>
+          ` : `
+            <div class="polaroid">
+              <img src="${p.image_data}" />
+              <div class="muted" style="margin-top:8px;text-align:center;">
+                ${p.caption ? `“${esc(p.caption)}” · ` : ''}${esc(p.author)}
+              </div>
+            </div>
+          `).join('') || '<div class="card muted sans" style="text-align:center;">尚未上传照片，来做第一位摄影师吧</div>'}
+        `;
+      } else if (currentTab === 'capsule') {
+        tabContent = `
+          <div class="card sans">
+            <div class="card-title" style="font-family:Georgia,'Songti SC',serif;">
+              <span>⏳ 婚书时光胶囊</span>
+            </div>
+            <p class="muted" style="margin:0 0 10px;">
+              写下给新人的周年寄语，我们会在他们 <b>一周年（纸婚）</b> 或 <b>五周年（木婚）</b> 纪念日准时寄达。
+            </p>
+            ${wState.hasOwnerEmail ? `
+              <input id="capAuthor" placeholder="您的署名" style="margin-bottom:8px;" />
+              <textarea id="capMsg" rows="3" placeholder="愿岁岁年年，常伴彼此左右..."></textarea>
+              <select id="capYears" style="margin-top:8px;">
+                <option value="1">📜 一周年（纸婚）寄出</option>
+                <option value="5">🌳 五周年（木婚）寄出</option>
+              </select>
+              <button class="btn" id="capBtn" onclick="submitCapsule()">📮 封印这份周年祝福</button>
+            ` : `<p class="muted" style="text-align:center;padding:12px 0;">${wState.isDemo ? '（样板演示未绑定新人邮箱，创建真实婚礼手账填好邮箱后即可启用。）' : '新人暂未配置纪念日收件邮箱。'}</p>`}
+          </div>
+        `;
+      } else if (currentTab === 'admin') {
+        if (!adminData) {
+          tabContent = `
+            <div class="card sans" style="text-align:center;">
+              <div class="card-title" style="font-family:Georgia,'Songti SC',serif;justify-content:center;">🔐 主家私密管理台</div>
+              <p class="muted">礼簿明细、RSVP 人数与座位管理仅对主家开放，宾客不可见。</p>
+              ${wState.isDemo ? `<p style="font-size:12px;color:var(--w-accent);">演示样板口令：<b>8888</b></p>` : ''}
+              <input id="adminPinInput" type="password" placeholder="输入主家管理口令" style="max-width:240px;margin:10px auto;text-align:center;" />
+              <button class="btn btn-dark" style="max-width:240px;margin:8px auto 0;" onclick="unlockAdmin()">进入管理台</button>
+            </div>
+          `;
+        } else {
+          tabContent = renderAdminHtml();
+        }
+      }
+
+      document.getElementById('app').innerHTML = `
+        <div class="hero">
+          <div class="seal">囍</div>
+          <div class="couple">${esc(wState.groom)}<span class="amp">&amp;</span>${esc(wState.bride)}</div>
+          <div class="meta-line sans">${esc(wState.eventDate)}</div>
+          <div class="meta-line sans">${esc(wState.venue)}</div>
+          ${wState.story ? `<p class="story-text">${esc(wState.story)}</p>` : ''}
+          <div class="row no-print" style="justify-content:center;margin-top:14px;">
+            <button class="btn btn-ghost btn-sm" onclick="shareInvite()">💌 分享请柬</button>
+          </div>
+        </div>
+
+        <div class="tabs sans no-print">
+          <div class="tab ${currentTab==='invite'?'active':''}" onclick="switchTab('invite')">请柬</div>
+          <div class="tab ${currentTab==='photos'?'active':''}" onclick="switchTab('photos')">暗房画册</div>
+          <div class="tab ${currentTab==='capsule'?'active':''}" onclick="switchTab('capsule')">周年胶囊</div>
+          <div class="tab ${currentTab==='admin'?'active':''}" onclick="switchTab('admin')">主家礼簿</div>
+        </div>
+
+        ${tabContent}
+      `;
+    }
+
+    function renderAdminHtml() {
+      const gifts = adminData.gifts || [];
+      const filteredGifts = giftFilter
+        ? gifts.filter(g => g.guest_name.includes(giftFilter) || (g.note || '').includes(giftFilter))
+        : gifts;
+      const totalYuan = gifts.reduce((s, g) => s + Number(g.amount_yuan || 0), 0);
+      const maleYuan = gifts.filter(g => g.side === '男方').reduce((s, g) => s + Number(g.amount_yuan || 0), 0);
+      const femaleYuan = gifts.filter(g => g.side === '女方').reduce((s, g) => s + Number(g.amount_yuan || 0), 0);
+
+      const totalAttendees = (adminData.rsvps || []).reduce((s, r) => s + Number(r.guests_count || 1), 0);
+
+      const ocrHtml = ocrDraft.length ? `
+        <div style="margin-top:12px;background:var(--w-bg);padding:12px;border-radius:12px;border:1px solid var(--w-gold);">
+          <div style="font-weight:700;font-size:13px;margin-bottom:6px;">✨ AI 识别预览（请核对微调后点保存）</div>
+          <div class="row" style="margin-bottom:6px;">
+            <span class="muted" style="font-size:12px;white-space:nowrap;">整页归属：</span>
+            <select id="ocrSide" style="padding:5px 8px;font-size:13px;">
+              <option value="共同">共同</option>
+              <option value="男方">男方</option>
+              <option value="女方">女方</option>
+            </select>
+          </div>
+          ${ocrDraft.map((row, idx) => `
+            <div class="ocr-row">
+              <input value="${esc(row.name)}" onchange="ocrDraft[${idx}].name=this.value" placeholder="姓名" />
+              <input type="number" value="${row.amount}" onchange="ocrDraft[${idx}].amount=Number(this.value)" placeholder="金额" />
+              <input value="${esc(row.note)}" onchange="ocrDraft[${idx}].note=this.value" placeholder="备注" />
+              <button class="btn-ghost" style="border:none;cursor:pointer;color:var(--w-accent);" onclick="ocrDraft.splice(${idx},1);renderPage();">✕</button>
+            </div>
+          `).join('')}
+          <div class="row" style="margin-top:10px;">
+            <button class="btn btn-sm" onclick="saveOcrDraft()">✅ 确认批量入库</button>
+            <button class="btn btn-ghost btn-sm" onclick="ocrDraft=[];renderPage();">清空</button>
+          </div>
+        </div>
+      ` : '';
+
+      return `
+        <div class="card sans" style="background:#FFF8F6;border-color:#F0D3CD;font-size:12px;color:var(--w-accent);">
+          🔒 <b>合规与隐私承诺：</b>本礼簿仅用于主家线下记账对礼，平台绝不经手任何线上收款。云端 60 天后自动销毁，请及时导出 Excel 留存。
+        </div>
+
+        ${wState.darkroom && !adminData.revealed ? `
+          <div class="card sans" style="text-align:center;">
+            <div style="font-weight:700;margin-bottom:6px;">🎞️ 暗房胶片尚未揭晓</div>
+            <button class="btn" onclick="revealPhotos()">🔦 立即开灯显影全部宾客抓拍</button>
+          </div>
+        ` : ''}
+
+        <!-- 手写红纸礼簿 OCR 与导出 Excel -->
+        <div class="card sans">
+          <div class="card-title" style="font-family:Georgia,'Songti SC',serif;">
+            <span>📕 电子礼簿管理</span>
+            <button class="btn btn-dark btn-sm" onclick="exportGiftsCsv()">📊 导出 Excel/CSV</button>
+          </div>
+
+          <div class="row" style="text-align:center;background:var(--w-bg);padding:12px;border-radius:12px;margin-bottom:12px;">
+            <div style="flex:1;"><div class="muted" style="font-size:11px;">礼金总计</div><b style="font-size:20px;color:var(--w-accent);">¥${totalYuan.toFixed(0)}</b></div>
+            <div style="flex:1;"><div class="muted" style="font-size:11px;">男方</div><b>¥${maleYuan.toFixed(0)}</b></div>
+            <div style="flex:1;"><div class="muted" style="font-size:11px;">女方</div><b>¥${femaleYuan.toFixed(0)}</b></div>
+          </div>
+
+          <label class="btn" style="margin:0;cursor:pointer;">
+            📷 拍手写红纸礼簿自动识别（Gemini OCR）
+            <input type="file" accept="image/*" hidden onchange="scanGiftBook(this)" />
+          </label>
+          ${ocrHtml}
+
+          <div style="margin-top:14px;border-top:1px dashed var(--w-border);padding-top:10px;">
+            <div class="muted" style="font-size:12px;margin-bottom:6px;">手动补记一条：</div>
+            <div class="row">
+              <input id="gName" placeholder="姓名" style="flex:1.1;" />
+              <input id="gAmt" type="number" placeholder="金额" style="flex:0.8;" />
+              <select id="gSide" style="flex:0.8;">
+                <option value="共同">共同</option>
+                <option value="男方">男方</option>
+                <option value="女方">女方</option>
+              </select>
+            </div>
+            <div class="row" style="margin-top:6px;">
+              <input id="gNote" placeholder="关系/备注（选填）" />
+              <button class="btn btn-sm" style="white-space:nowrap;" onclick="addSingleGift()">记一笔</button>
+            </div>
+          </div>
+
+          <input id="giftSearch" placeholder="🔎 按姓名搜索回礼记录..." value="${esc(giftFilter)}" style="margin-top:12px;" oninput="giftFilter=this.value;renderPage();" />
+
+          <table class="gift-table" style="margin-top:8px;">
+            <thead><tr><th>姓名</th><th>金额</th><th>方</th><th>备注</th><th></th></tr></thead>
+            <tbody>
+              ${filteredGifts.map(g => `
+                <tr>
+                  <td><b>${esc(g.guest_name)}</b></td>
+                  <td>¥${Number(g.amount_yuan).toFixed(0)}</td>
+                  <td>${esc(g.side)}</td>
+                  <td class="muted" style="font-size:12px;">${esc(g.note)}</td>
+                  <td><button style="background:none;border:none;color:var(--w-muted);cursor:pointer;" onclick="deleteGift(${g.id})">✕</button></td>
+                </tr>
+              `).join('') || '<tr><td colspan="5" class="muted" style="text-align:center;padding:14px;">暂无记录</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+
+        <!-- 批量导入座位 -->
+        <div class="card sans">
+          <div class="card-title" style="font-family:Georgia,'Songti SC',serif;">
+            <span>🪑 座位表导入（现有 ${(adminData.seats || []).length} 位）</span>
+          </div>
+          <textarea id="seatsRaw" rows="3" placeholder="每行一位：姓名, 桌号, 备注&#10;例如：&#10;周明, 2号青松桌, 大学室友&#10;林晓, 3号桂影桌, 新娘闺蜜"></textarea>
+          <button class="btn btn-dark btn-sm" style="margin-top:8px;" onclick="importSeats()">批量导入座位</button>
+        </div>
+
+        <!-- RSVP 汇总 -->
+        <div class="card sans">
+          <div class="card-title" style="font-family:Georgia,'Songti SC',serif;">
+            <span>👥 RSVP 统计（共 ${totalAttendees} 人出席）</span>
+          </div>
+          ${(adminData.rsvps || []).map(r => `
+            <div style="padding:6px 0;border-bottom:1px dashed var(--w-border);font-size:13px;">
+              <b>${esc(r.guest_name)}</b> · ${r.guests_count} 人
+              ${r.dietary ? `<span style="color:var(--w-accent);"> [${esc(r.dietary)}]</span>` : ''}
+            </div>
+          `).join('') || '<p class="muted">暂无回执</p>'}
+        </div>
+      `;
+    }
+
+    function switchTab(t) {
+      currentTab = t;
+      if (t === 'admin' && adminPin && !adminData) {
+        loadAdmin();
+        return;
+      }
+      renderPage();
+    }
+
+    async function loadState() {
+      try {
+        wState = await apiFetch('/state');
+        if (wState.locked) renderGuestLock();
+        else renderPage();
+      } catch (err) {
+        document.getElementById('app').innerHTML = `<div class="card sans" style="text-align:center;margin-top:40px;"><h2>${esc(err.message)}</h2><a class="btn" href="/">回到首页</a></div>`;
+      }
+    }
+
+    async function loadAdmin() {
+      try {
+        adminData = await apiFetch('/admin/dashboard');
+        renderPage();
+      } catch (err) {
+        adminData = null;
+        adminPin = '';
+        localStorage.removeItem(`xi_admin_${SLUG}`);
+        renderPage();
+        showToast(err.message);
+      }
+    }
+
+    async function unlockAdmin() {
+      adminPin = document.getElementById('adminPinInput').value.trim();
+      if (!adminPin) return;
+      localStorage.setItem(`xi_admin_${SLUG}`, adminPin);
+      await loadAdmin();
+    }
+
+    async function copyAddress() {
+      await navigator.clipboard.writeText(wState.address);
+      showToast('地址已复制，可打开地图导航');
+    }
+
+    async function shareInvite() {
+      const shareUrl = `${location.origin}/w/${SLUG}`;
+      if (navigator.share) {
+        try { await navigator.share({ title: `${wState.groom} & ${wState.bride} 婚礼邀请`, url: shareUrl }); return; } catch {}
+      }
+      await navigator.clipboard.writeText(shareUrl);
+      showToast('请柬链接已复制，快发给亲友吧！');
+    }
+
+    async function findSeat() {
+      const name = document.getElementById('seatSearch').value.trim();
+      if (!name) return;
+      try {
+        const res = await apiFetch(`/seat?name=${encodeURIComponent(name)}`);
+        const out = document.getElementById('seatResult');
+        if (!res.matches.length) {
+          out.innerHTML = `<div class="seat-result muted">未查到「${esc(name)}」，可联系现场迎宾指引</div>`;
+          return;
+        }
+        out.innerHTML = res.matches.map(s => `
+          <div class="seat-result">
+            <div class="muted">${esc(s.guest_name)} · 您的席位在</div>
+            <div class="seat-table">${esc(s.table_no)}</div>
+            ${s.note ? `<div class="muted" style="font-size:12px;">${esc(s.note)}</div>` : ''}
+          </div>
+        `).join('');
+      } catch (err) { alert(err.message); }
+    }
+
+    async function submitRsvp() {
+      const btn = document.getElementById('rsvpBtn');
+      btn.disabled = true;
+      try {
+        await apiFetch('/rsvp', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            guestName: document.getElementById('rsvpName').value.trim(),
+            guestsCount: Number(document.getElementById('rsvpCount').value || 1),
+            dietary: document.getElementById('rsvpDiet').value.trim(),
+            blessing: document.getElementById('rsvpBless').value.trim(),
+          })
+        });
+        showToast('回执与祝福已收到，静候光临！');
+        await loadState();
+      } catch (err) { alert(err.message); }
+      finally { btn.disabled = false; }
+    }
+
+    async function uploadWeddingPhoto(input) {
+      if (!input.files?.[0]) return;
+      showToast('正在冲印照片 & AI 题字...');
+      try {
+        const author = (document.getElementById('photoAuthor').value || '亲友').trim();
+        localStorage.setItem('xi_nick', author);
+        const image = await compressImage(input.files[0], 480, 0.58, false);
+        await apiFetch('/photo', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ author, image })
+        });
+        showToast(wState.darkroom && !wState.revealed ? '已封入婚礼暗房！' : '照片已上墙！');
+        await loadState();
+      } catch (err) { alert(err.message); }
+      finally { input.value = ''; }
+    }
+
+    async function submitCapsule() {
+      const btn = document.getElementById('capBtn');
+      btn.disabled = true;
+      try {
+        const res = await apiFetch('/capsule', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            author: document.getElementById('capAuthor').value.trim(),
+            message: document.getElementById('capMsg').value.trim(),
+            years: Number(document.getElementById('capYears').value),
+          })
+        });
+        document.getElementById('capMsg').value = '';
+        showToast(`💌 已封印！将在新人 ${res.years} 周年纪念日寄出`);
+      } catch (err) { alert(err.message); }
+      finally { btn.disabled = false; }
+    }
+
+    async function scanGiftBook(input) {
+      if (!input.files?.[0]) return;
+      showToast('📷 Gemini 正在辨认手写红纸礼簿...');
+      try {
+        const image = await compressImage(input.files[0], 1100, 0.78, true);
+        const res = await apiFetch('/admin/gift/ocr', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ image })
+        });
+        ocrDraft = res.entries || [];
+        renderPage();
+        showToast(`✨ 识别出 ${ocrDraft.length} 条记录，请核对后入库`);
+      } catch (err) { alert(err.message); }
+      finally { input.value = ''; }
+    }
+
+    async function saveOcrDraft() {
+      const side = document.getElementById('ocrSide').value;
+      const entries = ocrDraft.map(r => ({ ...r, side }));
+      try {
+        await apiFetch('/admin/gift/save', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ entries })
+        });
+        ocrDraft = [];
+        await loadAdmin();
+        showToast('已批量写入礼簿！');
+      } catch (err) { alert(err.message); }
+    }
+
+    async function addSingleGift() {
+      const name = document.getElementById('gName').value.trim();
+      const amount = Number(document.getElementById('gAmt').value);
+      const side = document.getElementById('gSide').value;
+      const note = document.getElementById('gNote').value.trim();
+      if (!name || isNaN(amount) || amount <= 0) return alert('请填写姓名和有效金额');
+      try {
+        await apiFetch('/admin/gift/save', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ entries: [{ name, amount, side, note }] })
+        });
+        await loadAdmin();
+        showToast('已记入礼簿');
+      } catch (err) { alert(err.message); }
+    }
+
+    async function deleteGift(id) {
+      if (!confirm('确认删除这条礼金记录？')) return;
+      try {
+        await apiFetch('/admin/gift/delete', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id })
+        });
+        await loadAdmin();
+      } catch (err) { alert(err.message); }
+    }
+
+    // 导出带 UTF-8 BOM 的 CSV（Excel 打开中文不乱码）
+    function exportGiftsCsv() {
+      const gifts = adminData?.gifts || [];
+      if (!gifts.length) return showToast('礼簿暂无记录');
+      const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const rows = [['姓名', '金额(元)', '阵营', '备注', '记录时间']];
+      for (const g of gifts) {
+        rows.push([g.guest_name, g.amount_yuan, g.side, g.note, new Date(g.created_at).toLocaleString()]);
+      }
+      const csv = '\uFEFF' + rows.map(r => r.map(cell).join(',')).join('\r\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = `${wState.groom}-${wState.bride}-婚礼礼簿.csv`; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    }
+
+    async function importSeats() {
+      const text = document.getElementById('seatsRaw').value.trim();
+      if (!text) return;
+      try {
+        const res = await apiFetch('/admin/seats/import', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ text })
+        });
+        showToast(`已成功导入 ${res.imported} 位宾客座位！`);
+        await loadAdmin();
+      } catch (err) { alert(err.message); }
+    }
+
+    async function revealPhotos() {
+      try {
+        await apiFetch('/admin/reveal', { method: 'POST' });
+        showToast('💡 暗房已开灯，全场抓拍已显影！');
+        await loadState();
+        await loadAdmin();
+      } catch (err) { alert(err.message); }
+    }
+
+    async function generateWeddingPoster() {
+      const btn = document.getElementById('posterBtn');
+      btn.disabled = true; btn.textContent = '🎨 正在印制婚礼特刊长图...';
+      try {
+        const photos = (wState.photos || []).filter(p => !p.locked && p.image_data).slice(0, 4);
+        const loaded = [];
+        for (const p of photos) {
+          const im = await new Promise(res => {
+            const img = new Image(); img.onload = () => res(img); img.onerror = () => res(null); img.src = p.image_data;
+          });
+          if (im) loaded.push({ img: im, author: p.author, caption: p.caption });
+        }
+        const W = 860, PAD = 48, cw = W - PAD * 2;
+        let H = 290 + loaded.reduce((s, lp) => s + Math.round((cw - 40) * (lp.img.height / lp.img.width)) + 90, 0) + 110;
+        const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#F7F3EA'; ctx.fillRect(0, 0, W, H);
+        ctx.strokeStyle = '#E5DCCB'; ctx.lineWidth = 3; ctx.strokeRect(20, 20, W - 40, H - 40);
+
+        let y = 96;
+        ctx.textAlign = 'center'; ctx.fillStyle = '#A63429';
+        ctx.font = 'bold 20px Georgia, serif';
+        ctx.fillText('囍 · WEDDING JOURNAL', W / 2, y); y += 64;
+        ctx.fillStyle = '#241F1C'; ctx.font = 'bold 48px Georgia, "Songti SC", serif';
+        ctx.fillText(`${wState.groom}  &  ${wState.bride}`, W / 2, y); y += 44;
+        ctx.fillStyle = '#70665C'; ctx.font = '22px -apple-system, sans-serif';
+        ctx.fillText(`${wState.eventDate} · ${wState.venue}`, W / 2, y); y += 52;
+
+        for (const lp of loaded) {
+          const iw = cw - 40, ih = Math.round(iw * (lp.img.height / lp.img.width));
+          ctx.fillStyle = '#FFFFFF'; ctx.fillRect(PAD + 8, y, iw + 24, ih + 68);
+          ctx.strokeStyle = '#E5DCCB'; ctx.lineWidth = 2; ctx.strokeRect(PAD + 8, y, iw + 24, ih + 68);
+          ctx.drawImage(lp.img, PAD + 20, y + 12, iw, ih);
+          ctx.fillStyle = '#555'; ctx.font = '20px Georgia, serif';
+          ctx.fillText(lp.caption ? `“${lp.caption}” · ${lp.author}` : lp.author, W / 2, y + ih + 46);
+          y += ih + 90;
+        }
+        ctx.fillStyle = '#9A8F82'; ctx.font = '18px Georgia, serif';
+        ctx.fillText('愿执子之手 · 与子偕老', W / 2, H - 56);
+
+        const url = canvas.toDataURL('image/png');
+        const out = document.getElementById('posterOut');
+        out.style.display = 'block';
+        out.innerHTML = `<div class="muted" style="font-size:12px;margin-bottom:6px;">📱 长按图片即可保存到相册（微信支持）</div><img src="${url}" style="width:100%;border-radius:10px;border:1px solid var(--w-border);" /><a class="btn" href="${url}" download="${esc(SLUG)}-wedding-zine.png">💾 下载高清长图</a>`;
+      } catch (err) { alert(err.message); }
+      finally { btn.disabled = false; btn.textContent = '🎨 生成婚礼特刊长图（微信长按保存）'; }
+    }
+
+    loadState();
+  </script>
+</body>
+</html>
