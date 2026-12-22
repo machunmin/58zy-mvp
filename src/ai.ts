@@ -19,6 +19,13 @@ export interface EditorialResult {
   movie: MovieScript;
 }
 
+export interface StoryVolumeMeta {
+  title: string;
+  blurb: string;
+  summary: string;
+  nextOpening: string;
+}
+
 const VALID_THEMES = new Set(["film", "forest", "y2k", "midnight"]);
 const VALID_SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$/;
 
@@ -317,7 +324,6 @@ export async function drawIcebreakerTask(
   return fallbacks[Math.floor(Math.random() * fallbacks.length)];
 }
 
-// 一次调用同时生成：《主编卷首语》+《趣味颁奖台》+《如果拍成一部电影分镜卡》
 export async function writeClosingEditorial(
   env: AiEnv,
   summary: {
@@ -438,5 +444,86 @@ export async function writeClosingEditorial(
         { name: "全体旅伴", role: "限时主角", quote: "有些相遇不必永久，闪耀过 58 小时就已足够。" },
       ],
     },
+  };
+}
+
+// 📚 接龙小说满 50 章结集出版：AI 主编起书名 + 写腰封 + 下一册新引子
+export async function publishStoryVolume(
+  env: AiEnv,
+  volNumber: number,
+  chapters: Array<{ author: string; content: string }>
+): Promise<StoryVolumeMeta> {
+  const sample = chapters
+    .map((c, idx) => `第${idx + 1}段(${c.author})：${c.content.slice(0, 80)}`)
+    .join("\n")
+    .slice(0, 2800);
+
+  const system = `你是文艺出版人。一批陌生人刚刚用接龙方式共同写完了第 ${volNumber} 册短篇小说。
+请根据正文风格，给它起一个惊艳的书名、一句让人忍不住翻开的腰封推荐语、两句话内容梗概，以及一段开启下一册（Vol.0${volNumber + 1}）的全新神秘开头引子。
+仅输出严格 JSON：
+{
+  "title": "不超过12个汉字的中文书名（不带书名号）",
+  "blurb": "不超过36字的腰封推荐语（有文学感或俏皮感）",
+  "summary": "不超过70字的内容梗概",
+  "nextOpening": "不超过55字的下一册新故事开头引子"
+}`;
+
+  const attempts: Array<() => Promise<string | null>> = [
+    () =>
+      callOpenAICompat(
+        "https://api.deepseek.com/chat/completions",
+        env.DEEPSEEK_API_KEY,
+        "deepseek-flash",
+        system,
+        sample,
+        420,
+        8500
+      ),
+    () =>
+      callOpenAICompat(
+        "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+        env.ZHIPU_API_KEY,
+        "GLM-4.7-Flash",
+        system,
+        sample,
+        420,
+        7500
+      ),
+    () =>
+      callOpenAICompat(
+        "https://api.groq.com/openai/v1/chat/completions",
+        env.GROQ_API_KEY,
+        "qwen/qwen3.8-27b",
+        system,
+        sample,
+        420,
+        6500
+      ),
+    () => callGemini(env.GEMINI_API_KEY, `${system}\n\n${sample}`, undefined, 7500),
+    () => callWorkersAi(env, system, sample, 400),
+  ];
+
+  for (const run of attempts) {
+    const text = await run();
+    if (!text) continue;
+    const parsed = cleanAndParseJson<Partial<StoryVolumeMeta>>(text);
+    if (parsed?.title && parsed?.blurb) {
+      return {
+        title: parsed.title.replace(/[《》]/g, "").slice(0, 18),
+        blurb: parsed.blurb.slice(0, 60),
+        summary: (parsed.summary || "由无数陌生笔友在 58 小时内共同织就的奇幻短篇。").slice(0, 120),
+        nextOpening: (
+          parsed.nextOpening ||
+          "清晨第一班地铁准时进站，车门打开时，座椅上静静躺着一只还在滴滴作响的旧怀表……"
+        ).slice(0, 120),
+      };
+    }
+  }
+
+  return {
+    title: `漂流瓶第${volNumber}夜`,
+    blurb: "陌生人的每一次落笔，都是一场不期而遇的平行宇宙碰撞。",
+    summary: `本册共收录 ${chapters.length} 段来自网页与邮件的即兴创作，现已永久装订入馆。`,
+    nextOpening: "清晨第一班地铁准时进站，车门打开时，座椅上静静躺着一只还在滴滴作响的旧怀表……",
   };
 }
