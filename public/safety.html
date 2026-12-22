@@ -4,236 +4,302 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <meta name="robots" content="noindex,nofollow" />
-  <title>化工安环年度总结工作台 · 去 AI 味实干版</title>
+  <title>化工安环年度总结工作台 V2.0 · 老科长实干版</title>
   <style>
     :root {
-      --bg: #F3F5F8;
-      --card: #FFFFFF;
-      --ink: #1F2937;
-      --muted: #64748B;
-      --accent: #1D4ED8;
-      --warn: #B45309;
-      --ok: #15803D;
-      --border: #E2E8F0;
+      --bg: #F3F5F8; --card: #FFFFFF; --ink: #1F2937; --muted: #64748B;
+      --accent: #1D4ED8; --warn: #B45309; --danger: #B91C1C; --ok: #15803D; --border: #E2E8F0;
     }
     * { box-sizing: border-box; }
     body {
       margin: 0; background: var(--bg); color: var(--ink);
       font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
-      font-size: 14px; line-height: 1.55;
+      font-size: 13.5px; line-height: 1.5;
     }
     .topbar {
-      background: #1E293B; color: #F8FAFC; padding: 12px 20px;
-      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+      background: #0F172A; color: #F8FAFC; padding: 10px 18px;
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
     }
-    .topbar-title { font-size: 16px; font-weight: 700; letter-spacing: 0.5px; }
-    .privacy-pill {
-      font-size: 12px; background: rgba(34, 197, 94, 0.16); color: #86EFAC;
-      border: 1px solid rgba(134, 239, 172, 0.35); padding: 3px 10px; border-radius: 999px;
+    .topbar-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .topbar-title { font-size: 15px; font-weight: 700; letter-spacing: 0.5px; }
+    .pill {
+      font-size: 11px; padding: 2px 9px; border-radius: 999px;
+      border: 1px solid rgba(255,255,255,0.22); background: rgba(255,255,255,0.08);
     }
+    .pill-ok { background: rgba(34,197,94,0.18); color: #86EFAC; border-color: rgba(134,239,172,0.4); }
+    .pill-warn { background: rgba(239,68,68,0.22); color: #FCA5A5; border-color: rgba(252,165,165,0.45); }
     .layout {
-      max-width: 1360px; margin: 0 auto; padding: 16px;
-      display: grid; grid-template-columns: 440px 1fr; gap: 16px; align-items: start;
+      max-width: 1400px; margin: 0 auto; padding: 14px;
+      display: grid; grid-template-columns: 450px 1fr; gap: 14px; align-items: start;
     }
-    @media (max-width: 980px) {
-      .layout { grid-template-columns: 1fr; }
-    }
-    .panel {
+    @media (max-width: 1020px) { .layout { grid-template-columns: 1fr; } }
+    details.group {
       background: var(--card); border: 1px solid var(--border);
-      border-radius: 12px; padding: 16px; margin-bottom: 14px;
-      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03);
+      border-radius: 10px; margin-bottom: 10px; overflow: hidden;
+      box-shadow: 0 1px 6px rgba(15, 23, 42, 0.03);
     }
-    .sec-title {
-      font-size: 14px; font-weight: 700; margin: 0 0 10px;
-      padding-bottom: 6px; border-bottom: 1px solid var(--border);
+    details.group > summary {
+      padding: 11px 14px; font-weight: 700; font-size: 13px; cursor: pointer;
+      background: #F8FAFC; border-bottom: 1px solid transparent; list-style: none;
       display: flex; justify-content: space-between; align-items: center;
     }
+    details.group[open] > summary { border-bottom-color: var(--border); color: var(--accent); }
+    .group-body { padding: 10px 14px 14px; }
     .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-    .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
-    label { display: block; font-size: 12px; color: var(--muted); margin: 6px 0 3px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    label { display: block; font-size: 11.5px; color: var(--muted); margin: 6px 0 2px; }
     input, textarea, select {
-      width: 100%; padding: 7px 9px; border: 1px solid var(--border);
-      border-radius: 7px; font-size: 13px; color: var(--ink); outline: none;
+      width: 100%; padding: 6px 8px; border: 1px solid var(--border);
+      border-radius: 6px; font-size: 13px; color: var(--ink); outline: none;
       font-family: inherit; background: #fff;
     }
-    input:focus, textarea:focus { border-color: var(--accent); }
-    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+    input:focus, textarea:focus, select:focus { border-color: var(--accent); }
+    .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
     .chip {
-      font-size: 12px; padding: 4px 10px; border-radius: 999px;
-      border: 1px solid var(--border); background: #F8FAFC; color: var(--ink);
-      cursor: pointer; user-select: none;
+      font-size: 11.5px; padding: 3px 9px; border-radius: 999px;
+      border: 1px solid var(--border); background: #F8FAFC; cursor: pointer; user-select: none;
     }
     .chip.on { background: #DBEAFE; border-color: #3B82F6; color: #1E40AF; font-weight: 600; }
     .btn {
-      border: none; border-radius: 7px; padding: 7px 12px; font-size: 13px;
+      border: none; border-radius: 6px; padding: 6px 11px; font-size: 12.5px;
       font-weight: 600; cursor: pointer; background: var(--accent); color: #fff;
     }
     .btn:disabled { opacity: 0.55; cursor: not-allowed; }
     .btn-dark { background: #1E293B; color: #fff; }
-    .btn-ghost { background: #fff; color: var(--ink); border: 1px solid var(--border); }
     .btn-warn { background: #B45309; color: #fff; }
-    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; align-items: center; }
+    .btn-ghost { background: #fff; color: var(--ink); border: 1px solid var(--border); }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; align-items: center; }
+    .radar-box {
+      border-radius: 8px; padding: 9px 12px; font-size: 12px;
+      margin-bottom: 10px; display: none; border: 1px solid transparent;
+    }
     .paper {
       background: #fff; border: 1px solid #CBD5E1; border-radius: 10px;
-      padding: 32px 34px; min-height: 600px;
+      padding: 32px 36px; min-height: 620px;
       font-family: "FangSong", "STFangsong", "Songti SC", Georgia, serif;
-      font-size: 15px; line-height: 1.9; color: #111827;
+      font-size: 14.5px; line-height: 1.88; color: #111827;
     }
     .paper h1 {
-      text-align: center; font-size: 22px; margin: 0 0 18px;
+      text-align: center; font-size: 21px; margin: 0 0 14px;
       font-family: "SimHei", "STHeiti", sans-serif; letter-spacing: 1px;
     }
     .paper h2 {
-      font-size: 16px; margin: 18px 0 8px;
+      font-size: 15.5px; margin: 16px 0 6px;
       font-family: "SimHei", "STHeiti", sans-serif;
     }
-    .paper p { text-indent: 2em; margin: 6px 0; }
+    .paper p { text-indent: 2em; margin: 5px 0; }
     .paper table {
-      width: 100%; border-collapse: collapse; margin: 12px 0;
-      font-family: "SimSun", "Songti SC", serif; font-size: 13px;
+      width: 100%; border-collapse: collapse; margin: 10px 0;
+      font-family: "SimSun", "Songti SC", serif; font-size: 12.5px;
     }
     .paper th, .paper td {
-      border: 1px solid #334155; padding: 6px 8px; text-align: center;
+      border: 1px solid #334155; padding: 5px 6px; text-align: center;
     }
     .paper th { background: #F1F5F9; font-weight: 700; }
-    .radar-box {
-      background: #FFFBEB; border: 1px solid #FDE68A; color: #92400E;
-      padding: 10px 12px; border-radius: 8px; font-size: 12px; margin-bottom: 12px;
-      display: none;
+    .sign-block {
+      margin-top: 26px; text-align: right; font-family: "FangSong", "Songti SC", serif;
+      line-height: 1.9; font-size: 14px;
     }
-    mark.ai-hit { background: #FDE68A; color: #92400E; padding: 0 2px; border-radius: 3px; }
-    .calc-tag {
-      font-size: 11px; color: var(--ok); font-weight: 600; float: right;
-    }
-    details summary { cursor: pointer; font-weight: 700; font-size: 13px; color: var(--accent); }
+    mark.ai-hit { background: #FDE68A; color: #92400E; padding: 0 2px; border-radius: 2px; }
+    mark.xx-hit { background: #FEE2E2; color: #B91C1C; padding: 0 3px; border-radius: 2px; font-weight: 700; }
+    .calc-badge { font-size: 11px; color: var(--ok); font-weight: 600; }
+    .right-sticky { position: sticky; top: 12px; }
     .toast {
       position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
-      background: #1E293B; color: #fff; padding: 8px 16px; border-radius: 999px;
+      background: #0F172A; color: #fff; padding: 8px 16px; border-radius: 999px;
       font-size: 13px; display: none; z-index: 99;
     }
-    .right-sticky { position: sticky; top: 14px; }
     @media print {
       .no-print { display: none !important; }
       body { background: #fff; }
       .layout { display: block; padding: 0; }
       .paper { border: none; padding: 0; box-shadow: none; }
+      mark.xx-hit, mark.ai-hit { background: none !important; color: inherit !important; }
     }
   </style>
 </head>
 <body>
   <div class="topbar no-print">
-    <div>
-      <span class="topbar-title">化工安环年度总结工作台</span>
-      <span style="font-size:12px;opacity:.75;margin-left:8px;">老科长实干版 · 默认不调大模型</span>
+    <div class="topbar-left">
+      <span class="topbar-title">化工安环年度总结工作台 V2.0</span>
+      <span class="pill pill-ok">🔒 纯本地运行 · 不入服务器库</span>
+      <span class="pill pill-warn" id="xxBadge">待补 XX：—</span>
+      <span class="pill pill-ok" id="scoreBadge">实干度：100%</span>
     </div>
-    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-      <span class="privacy-pill">🔒 纯本地运行 · 台账不入服务器数据库</span>
-      <button class="btn btn-ghost" style="padding:5px 10px;font-size:12px;" onclick="fillSample()">填入演示数据</button>
-      <button class="btn btn-ghost" style="padding:5px 10px;font-size:12px;" onclick="resetAll()">清空重置</button>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;">
+      <button class="btn btn-ghost" style="padding:4px 9px;font-size:12px;" onclick="fillSample()">演示数据</button>
+      <button class="btn btn-ghost" style="padding:4px 9px;font-size:12px;" onclick="exportJsonBackup()">导出备份</button>
+      <label class="btn btn-ghost" style="padding:4px 9px;font-size:12px;margin:0;cursor:pointer;">
+        导入去年JSON <input type="file" accept=".json" hidden onchange="importJsonBackup(this)" />
+      </label>
+      <button class="btn btn-ghost" style="padding:4px 9px;font-size:12px;" onclick="resetAll()">清空</button>
     </div>
   </div>
 
   <div class="layout">
-    <!-- 左侧：结构化台账表单 -->
-    <div class="no-print" id="formCol">
-      <div class="panel">
-        <details>
-          <summary>📥 懒得逐格填？粘贴微信/Excel零散文字，AI 自动提取数字</summary>
-          <textarea id="rawExtract" rows="4" style="margin-top:8px;" placeholder="例如：2026年全年未发生亡人和火灾爆炸事故，排查隐患1284项整改1269项，办理特殊作业票1420张，查违章18起，清退承包商2家，安全投入482万元……"></textarea>
+    <!-- 左侧：可折叠专业台账表单 -->
+    <div class="no-print">
+      <details class="group">
+        <summary>📥 粘贴零散台账/微信汇报 → AI 自动抓数字</summary>
+        <div class="group-body">
+          <textarea id="rawExtract" rows="3" placeholder="直接粘贴年底微信群、Excel汇总或分厂小结文字，AI 自动提取数字填表（没提到的绝不编造）..."></textarea>
           <button class="btn" id="extractBtn" style="margin-top:8px;width:100%;" onclick="runAiExtract()">自动抓取并填入下方表单</button>
-        </details>
-      </div>
-
-      <div class="panel">
-        <div class="sec-title"><span>1. 基本信息与装置风险</span></div>
-        <div class="grid-2">
-          <div><label>企业/公司名称</label><input id="company" placeholder="XX化工公司" /></div>
-          <div><label>总结年度</label><input id="year" value="2026" /></div>
         </div>
-        <div style="margin-top:6px;">
-          <label>涉及重点工艺/风险（勾选哪些，正文就只写哪些）</label>
+      </details>
+
+      <details class="group" open>
+        <summary><span>1. 汇报口径 · 装置板块</span><span class="calc-badge">必填</span></summary>
+        <div class="group-body">
+          <div class="grid-2">
+            <div><label>企业/公司名称</label><input id="company" placeholder="XX化工公司" /></div>
+            <div><label>总结年度</label><input id="year" value="2026" /></div>
+          </div>
+          <div class="grid-2">
+            <div>
+              <label>汇报口径</label>
+              <select id="audience">
+                <option value="group">报集团安委会 / 总工</option>
+                <option value="reg">报应急局 / 生态环境局</option>
+                <option value="internal">内部大会 / 分厂班组长</option>
+              </select>
+            </div>
+            <div>
+              <label>报告范围</label>
+              <select id="reportScope">
+                <option value="ehs">安全 + 环保双线总结</option>
+                <option value="safety">仅安全生产总结</option>
+              </select>
+            </div>
+          </div>
+          <label>本厂习惯部门简称（选填，去模板味）</label>
+          <input id="deptAlias" placeholder="如：烧碱分厂、PVC一车间、热电分厂、安环部" />
+          <label>勾选本厂涉及工艺/重大风险（正文自动匹配车间行话）</label>
           <div class="chips" id="hazardChips"></div>
         </div>
-        <div style="margin-top:6px;">
-          <label>本厂习惯简称（选填，增强真实感）</label>
-          <input id="deptAlias" placeholder="如：一分厂、热电车间、安环部" />
-        </div>
-      </div>
+      </details>
 
-      <div class="panel" style="border-color:#FCD34D;background:#FFFDF5;">
-        <div class="sec-title" style="border-color:#FDE68A;"><span>2. 去 AI 味核武器：真实毛边细节（选填）</span></div>
-        <label>今年最典型的一件实事（具体月份/车间/违章或整改）</label>
-        <textarea id="realCase" rows="2" placeholder="例：6月二期大修期间，当场叫停外委单位2起未做氧含量检测进入受限空间作业，罚款并停工复训。"></textarea>
-        <label>今年还没彻底解决的一块硬骨头</label>
-        <textarea id="realPain" rows="2" placeholder="例：电石库防潮通风改造和部分老旧蒸汽管线腐蚀减薄，受停产检修窗口限制尚未全部更换。"></textarea>
-      </div>
+      <details class="group" open>
+        <summary><span>2. 去 AI 味核心：真实毛边细节</span><span style="font-size:11px;color:#B45309;">强烈推荐</span></summary>
+        <div class="group-body" style="background:#FFFDF5;">
+          <label>今年最典型的一件实事（月份/车间/违章或险情处置）</label>
+          <textarea id="realCase" rows="2" placeholder="例：6月PVC二期大修中，当场叫停外委队伍2起未复测氧含量进受限空间作业，罚款并停工复训。"></textarea>
+          <label>今年还没彻底根治的一块硬骨头</label>
+          <textarea id="realPain" rows="2" placeholder="例：热电老旧蒸汽管线部分弯头减薄严重，受停产窗口限制尚有3处待明年春检更换。"></textarea>
+          <label>关键指标同比说明（选填，无数据可空）</label>
+          <input id="yoyNote" placeholder="例：事故起数同比持平，一般隐患总数同比下降11.4%" />
+        </div>
+      </details>
 
-      <div class="panel">
-        <div class="sec-title"><span>3. 事故指标与安全投入</span></div>
-        <div class="grid-4" style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;">
-          <div><label>事故起数</label><input id="accidents" type="number" min="0" placeholder="0" /></div>
-          <div><label>死亡(人)</label><input id="deaths" type="number" min="0" placeholder="0" /></div>
-          <div><label>重伤(人)</label><input id="severe" type="number" min="0" placeholder="0" /></div>
-          <div><label>轻伤(人)</label><input id="minor" type="number" min="0" placeholder="0" /></div>
+      <details class="group">
+        <summary><span>3. 事故指标 · 安全费用（财资〔2022〕136号）</span></summary>
+        <div class="group-body">
+          <div class="grid-4">
+            <div><label>事故起数</label><input id="accidents" type="number" min="0" placeholder="0" /></div>
+            <div><label>死亡(人)</label><input id="deaths" type="number" min="0" placeholder="0" /></div>
+            <div><label>重伤(人)</label><input id="severe" type="number" min="0" placeholder="0" /></div>
+            <div><label>轻伤(人)</label><input id="minor" type="number" min="0" placeholder="0" /></div>
+          </div>
+          <div class="grid-3">
+            <div><label>轻伤控制目标</label><input id="minorTarget" placeholder="≤1" /></div>
+            <div><label>投入目标(万)</label><input id="investTarget" type="number" min="0" placeholder="XX" /></div>
+            <div><label>实际投入(万)</label><input id="investWan" type="number" min="0" placeholder="XX" /></div>
+          </div>
+          <div class="grid-2">
+            <div><label>安全费用足额提取率(%)</label><input id="feeExtractRate" placeholder="100" /></div>
+            <div><label>同比安全投入变化</label><input id="yoyInvest" placeholder="如 +7.1%" /></div>
+          </div>
+          <div class="grid-2">
+            <div><label>火灾爆炸/较大泄漏</label><input id="fireLeakNote" value="未发生火灾爆炸、较大以上泄漏" /></div>
+            <div><label>新发职业病情况</label><input id="occNote" value="未发生新发职业病事件" /></div>
+          </div>
         </div>
-        <div class="grid-2">
-          <div><label>安全投入目标(万元)</label><input id="investTarget" type="number" min="0" placeholder="XX" /></div>
-          <div><label>实际安全投入(万元)</label><input id="investWan" type="number" min="0" placeholder="XX" /></div>
-        </div>
-        <div class="grid-2">
-          <div><label>火灾爆炸/较大泄漏</label><input id="fireLeakNote" value="未发生火灾爆炸、较大以上泄漏" /></div>
-          <div><label>新发职业病情况</label><input id="occNote" value="未发生新发职业病事件" /></div>
-        </div>
-      </div>
+      </details>
 
-      <div class="panel">
-        <div class="sec-title">
-          <span>4. 责任制与双重预防</span>
-          <span class="calc-tag" id="hazardRateTag">整改率：—</span>
+      <details class="group">
+        <summary><span>4. 责任制 · 治本攻坚收官 · 包保与双控</span><span class="calc-badge" id="hazRateMini"></span></summary>
+        <div class="group-body">
+          <div class="grid-3">
+            <div><label>修订责任制(项)</label><input id="respItems" type="number" placeholder="XX" /></div>
+            <div><label>签订责任书(份)</label><input id="respSigned" type="number" placeholder="XX" /></div>
+            <div><label>责任考核(次)</label><input id="respChecks" type="number" placeholder="XX" /></div>
+            <div><label>安委会(次)</label><input id="committeeMtgs" type="number" placeholder="XX" /></div>
+            <div><label>安全例会(次)</label><input id="regularMtgs" type="number" placeholder="XX" /></div>
+            <div><label>解决大问题(项)</label><input id="majorIssues" type="number" placeholder="XX" /></div>
+            <div><label>攻坚任务总数</label><input id="actionTotal" type="number" placeholder="XX" /></div>
+            <div><label>攻坚已完成数</label><input id="actionDone" type="number" placeholder="XX" /></div>
+            <div><label>三类包保履职%</label><input id="baobaoRate" placeholder="100" /></div>
+            <div><label>风险清单(项)</label><input id="riskTotal" type="number" placeholder="XX" /></div>
+            <div><label>重大风险(项)</label><input id="riskMajor" type="number" placeholder="XX" /></div>
+            <div><label>较大风险(项)</label><input id="riskLarger" type="number" placeholder="XX" /></div>
+            <div><label>开展检查(次)</label><input id="inspectCount" type="number" placeholder="XX" /></div>
+            <div><label>排查隐患(项)</label><input id="hazardFound" type="number" placeholder="XX" /></div>
+            <div><label>已整改(项)</label><input id="hazardFixed" type="number" placeholder="XX" /></div>
+            <div><label>重大隐患数</label><input id="majorHazardFound" type="number" placeholder="XX" /></div>
+            <div><label>已销号数</label><input id="majorHazardFixed" type="number" placeholder="XX" /></div>
+            <div><label>双控巡检率(%)</label><input id="doubleCtrlRate" placeholder="XX" /></div>
+          </div>
+          <div class="grid-2">
+            <div><label>联锁投用核查(项)</label><input id="interlockChecks" type="number" placeholder="XX" /></div>
+            <div><label>特种设备定检率(%)</label><input id="specialEquipRate" placeholder="100" /></div>
+          </div>
         </div>
-        <div class="grid-3">
-          <div><label>修订责任制(项)</label><input id="respItems" type="number" placeholder="XX" /></div>
-          <div><label>签订责任书(份)</label><input id="respSigned" type="number" placeholder="XX" /></div>
-          <div><label>考核次数</label><input id="respChecks" type="number" placeholder="XX" /></div>
-          <div><label>安委会(次)</label><input id="committeeMtgs" type="number" placeholder="XX" /></div>
-          <div><label>安全例会(次)</label><input id="regularMtgs" type="number" placeholder="XX" /></div>
-          <div><label>解决重大问题(项)</label><input id="majorIssues" type="number" placeholder="XX" /></div>
-          <div><label>风险清单(项)</label><input id="riskTotal" type="number" placeholder="XX" /></div>
-          <div><label>其中重大风险</label><input id="riskMajor" type="number" placeholder="XX" /></div>
-          <div><label>较大风险</label><input id="riskLarger" type="number" placeholder="XX" /></div>
-          <div><label>开展检查(次)</label><input id="inspectCount" type="number" placeholder="XX" /></div>
-          <div><label>排查隐患(项)</label><input id="hazardFound" type="number" placeholder="XX" /></div>
-          <div><label>已整改(项)</label><input id="hazardFixed" type="number" placeholder="XX" /></div>
-        </div>
-        <div class="grid-2">
-          <div><label>重大隐患督办完成率(%)</label><input id="majorHazardRate" placeholder="100" /></div>
-          <div><label>联锁投用核查(项)</label><input id="interlockChecks" type="number" placeholder="XX" /></div>
-        </div>
-      </div>
+      </details>
 
-      <div class="panel">
-        <div class="sec-title"><span>5. 特殊作业 / 承包商 / 培训 / 应急</span></div>
-        <div class="grid-3">
-          <div><label>特殊作业票(张)</label><input id="permitCount" type="number" placeholder="XX" /></div>
-          <div><label>查处违章(起)</label><input id="violationCount" type="number" placeholder="XX" /></div>
-          <div><label>票证合格率(%)</label><input id="permitRate" placeholder="XX" /></div>
-          <div><label>审查承包商(家)</label><input id="contractorCount" type="number" placeholder="XX" /></div>
-          <div><label>承包商培训(人次)</label><input id="contractorTrained" type="number" placeholder="XX" /></div>
-          <div><label>清退承包商(家)</label><input id="contractorRemoved" type="number" placeholder="XX" /></div>
-          <div><label>承包商违章(起)</label><input id="contractorViolations" type="number" placeholder="XX" /></div>
-          <div><label>培训场次</label><input id="trainSessions" type="number" placeholder="XX" /></div>
-          <div><label>培训人次</label><input id="trainPeople" type="number" placeholder="XX" /></div>
-          <div><label>持证率(%)</label><input id="certRate" placeholder="100" /></div>
-          <div><label>班组竞赛(次)</label><input id="teamComp" type="number" placeholder="XX" /></div>
-          <div><label>修订预案(项)</label><input id="planItems" type="number" placeholder="XX" /></div>
-          <div><label>应急演练(次)</label><input id="drillCount" type="number" placeholder="XX" /></div>
-          <div><label>补充物资(项)</label><input id="ppeItems" type="number" placeholder="XX" /></div>
-          <div><label>职业体检(人)</label><input id="healthChecks" type="number" placeholder="XX" /></div>
-          <div><label>消防完好率(%)</label><input id="fireRate" placeholder="100" /></div>
-          <div><label>通道整治(处)</label><input id="fireFixes" type="number" placeholder="XX" /></div>
-          <div><label>技改项目(项)</label><input id="techProjects" type="number" placeholder="XX" /></div>
+      <details class="group">
+        <summary><span>5. 特殊作业 · 承包商 · 奖惩兑现 · 培训应急</span></summary>
+        <div class="group-body">
+          <div class="grid-3">
+            <div><label>作业票(张)</label><input id="permitCount" type="number" placeholder="XX" /></div>
+            <div><label>查处违章(起)</label><input id="violationCount" type="number" placeholder="XX" /></div>
+            <div><label>票证合格率(%)</label><input id="permitRate" placeholder="XX" /></div>
+            <div><label>审查承包商(家)</label><input id="contractorCount" type="number" placeholder="XX" /></div>
+            <div><label>外委培训(人次)</label><input id="contractorTrained" type="number" placeholder="XX" /></div>
+            <div><label>外委违章(起)</label><input id="contractorViolations" type="number" placeholder="XX" /></div>
+            <div><label>清退承包商(家)</label><input id="contractorRemoved" type="number" placeholder="XX" /></div>
+            <div><label>考核罚款(万元)</label><input id="fineWan" type="number" step="0.1" placeholder="XX" /></div>
+            <div><label>举报奖励(万元)</label><input id="rewardWan" type="number" step="0.1" placeholder="XX" /></div>
+            <div><label>红旗/示范班组</label><input id="redFlagTeams" type="number" placeholder="XX" /></div>
+            <div><label>培训场次</label><input id="trainSessions" type="number" placeholder="XX" /></div>
+            <div><label>培训人次</label><input id="trainPeople" type="number" placeholder="XX" /></div>
+            <div><label>持证率(%)</label><input id="certRate" placeholder="100" /></div>
+            <div><label>修订预案(项)</label><input id="planItems" type="number" placeholder="XX" /></div>
+            <div><label>应急演练(次)</label><input id="drillCount" type="number" placeholder="XX" /></div>
+            <div><label>补充物资(项)</label><input id="ppeItems" type="number" placeholder="XX" /></div>
+            <div><label>职业体检(人)</label><input id="healthChecks" type="number" placeholder="XX" /></div>
+            <div><label>消防完好率(%)</label><input id="fireRate" placeholder="100" /></div>
+            <div><label>通道整治(处)</label><input id="fireFixes" type="number" placeholder="XX" /></div>
+            <div><label>技改项目(项)</label><input id="techProjects" type="number" placeholder="XX" /></div>
+          </div>
         </div>
-      </div>
+      </details>
+
+      <details class="group">
+        <summary><span>6. 生态环境保护（安环双线必含）</span></summary>
+        <div class="group-body">
+          <div class="grid-3">
+            <div><label>环保处罚(起)</label><input id="envPenalty" type="number" min="0" placeholder="0" /></div>
+            <div><label>CEMS达标率(%)</label><input id="cemsRate" placeholder="100" /></div>
+            <div><label>废水达标率(%)</label><input id="waterRate" placeholder="100" /></div>
+            <div><label>危废转移(吨)</label><input id="wasteTons" type="number" step="0.1" placeholder="XX" /></div>
+            <div><label>电石渣利用率%</label><input id="carbideSlagRate" placeholder="XX" /></div>
+            <div><label>环保投诉(起)</label><input id="envComplaint" type="number" min="0" placeholder="0" /></div>
+          </div>
+          <label>环保重点说明（选填）</label>
+          <input id="envNote" placeholder="如：完成排污许可年度执行报告提交，CS2回收系统运行稳定" />
+        </div>
+      </details>
+
+      <details class="group">
+        <summary><span>7. 公文落款设置</span></summary>
+        <div class="group-body">
+          <div class="grid-3">
+            <div><label>编制部门</label><input id="signDept" value="安全环保部" /></div>
+            <div><label>审核/分管</label><input id="reviewer" placeholder="分管副总/总监" /></div>
+            <div><label>落款日期</label><input id="signDate" value="2026年12月" /></div>
+          </div>
+        </div>
+      </details>
     </div>
 
     <!-- 右侧：实时公文预览 + 去 AI 味体检 + 导出 -->
@@ -243,54 +309,82 @@
         <button class="btn btn-dark" onclick="copyFullText()">📋 复制全文</button>
         <button class="btn btn-ghost" onclick="window.print()">🖨️ 打印 / PDF</button>
         <button class="btn btn-warn" onclick="runAiFlavorRadar()">🔍 去 AI 味体检</button>
+        <button class="btn btn-ghost" id="fixClicheBtn" style="display:none;" onclick="autoReplaceCliches()">🔧 一键换人话</button>
         <button class="btn btn-ghost" id="toggleEditBtn" onclick="toggleEditMode()">✏️ 手动改字</button>
       </div>
 
-      <div class="toolbar no-print" style="margin-top:-4px;">
-        <span style="font-size:12px;color:var(--muted);">可选 AI 改写（仅在点击时触发）：</span>
-        <button class="btn btn-ghost" id="btnPolish" style="font-size:12px;padding:5px 10px;" onclick="runAiRewrite('polish')">老科长去套话润色</button>
-        <button class="btn btn-ghost" id="btnPpt" style="font-size:12px;padding:5px 10px;" onclick="runAiRewrite('ppt')">📊 生成 PPT 提纲</button>
-        <button class="btn btn-ghost" id="btnSpeech" style="font-size:12px;padding:5px 10px;" onclick="runAiRewrite('speech')">🎙️ 3分钟发言稿</button>
-        <button class="btn btn-ghost" id="btnRestore" style="display:none;font-size:12px;padding:5px 10px;" onclick="restoreStandard()">↩ 还原标准公文</button>
+      <div class="toolbar no-print" style="margin-top:-2px;">
+        <span style="font-size:12px;color:var(--muted);">按需 AI 改写：</span>
+        <button class="btn btn-ghost" id="btnPolish" style="font-size:12px;padding:4px 9px;" onclick="runAiRewrite('polish')">老科长去套话</button>
+        <button class="btn btn-ghost" id="btnProb" style="font-size:12px;padding:4px 9px;" onclick="runAiRewrite('problem')">重写问题与打算</button>
+        <button class="btn btn-ghost" id="btnPpt" style="font-size:12px;padding:4px 9px;" onclick="runAiRewrite('ppt')">📊 PPT提纲</button>
+        <button class="btn btn-ghost" id="btnSpeech" style="font-size:12px;padding:4px 9px;" onclick="runAiRewrite('speech')">🎙️ 3分钟发言稿</button>
+        <button class="btn btn-ghost" id="btnRestore" style="display:none;font-size:12px;padding:4px 9px;" onclick="restoreStandard()">↩ 还原标准稿</button>
       </div>
 
       <div class="radar-box no-print" id="radarBox"></div>
 
       <div class="paper" id="previewBox"></div>
-      <textarea id="rawEditor" style="display:none;min-height:600px;font-family:'FangSong','Songti SC',serif;font-size:15px;line-height:1.85;padding:24px;"></textarea>
+      <textarea id="rawEditor" style="display:none;min-height:600px;font-family:'FangSong','Songti SC',serif;font-size:14.5px;line-height:1.85;padding:24px;"></textarea>
     </div>
   </div>
 
   <div class="toast" id="toast"></div>
 
   <script>
-    const STORAGE_KEY = 'zy58_safety_draft_v1';
+    const STORAGE_KEY = 'zy58_safety_draft_v2';
     const HAZARDS = [
-      '液氯/氯气', '氢气', '电石库', '甲醇罐区',
-      '二硫化碳', '硫化氢', 'PVC/烧碱', '粘胶纤维', '锅炉压力容器/热电'
+      '液氯/氯气', '氢气', 'PVC/乙炔', '电石库',
+      '甲醇罐区', '粘胶/二硫化碳', '硫化氢', '热电/锅炉压力容器'
     ];
     const FIELD_IDS = [
-      'company', 'year', 'deptAlias', 'realCase', 'realPain',
-      'accidents', 'deaths', 'severe', 'minor', 'investTarget', 'investWan', 'fireLeakNote', 'occNote',
-      'respItems', 'respSigned', 'respChecks', 'committeeMtgs', 'regularMtgs', 'majorIssues',
-      'riskTotal', 'riskMajor', 'riskLarger', 'inspectCount', 'hazardFound', 'hazardFixed',
-      'majorHazardRate', 'interlockChecks', 'permitCount', 'violationCount', 'permitRate',
-      'contractorCount', 'contractorTrained', 'contractorViolations', 'contractorRemoved',
-      'trainSessions', 'trainPeople', 'certRate', 'teamComp', 'planItems', 'drillCount',
-      'ppeItems', 'healthChecks', 'fireRate', 'fireFixes', 'techProjects'
-    ];
-    // AI 高频套话黑名单（纯前端体检扫描）
-    const AI_CLICHES = [
-      '赋能', '抓手', '闭环生态', '显著提升', '全面深化', '筑牢防线', '行稳致远',
-      '切实', '抓铁有痕', '久久为功', '值得注意的是', '总而言之', '综上所述',
-      '全方位', '多维度', '深刻认识到', '持续发力', '有力推动', '有机结合',
-      '提质增效', '固本强基', '协同发力', '稳步推进', '不断深化'
+      'company', 'year', 'audience', 'reportScope', 'deptAlias', 'realCase', 'realPain', 'yoyNote',
+      'accidents', 'deaths', 'severe', 'minor', 'minorTarget', 'investTarget', 'investWan', 'feeExtractRate', 'yoyInvest',
+      'fireLeakNote', 'occNote', 'respItems', 'respSigned', 'respChecks', 'committeeMtgs', 'regularMtgs', 'majorIssues',
+      'actionTotal', 'actionDone', 'baobaoRate', 'riskTotal', 'riskMajor', 'riskLarger', 'inspectCount',
+      'hazardFound', 'hazardFixed', 'majorHazardFound', 'majorHazardFixed', 'doubleCtrlRate', 'interlockChecks', 'specialEquipRate',
+      'permitCount', 'violationCount', 'permitRate', 'contractorCount', 'contractorTrained', 'contractorViolations', 'contractorRemoved',
+      'fineWan', 'rewardWan', 'redFlagTeams', 'trainSessions', 'trainPeople', 'certRate', 'planItems', 'drillCount',
+      'ppeItems', 'healthChecks', 'fireRate', 'fireFixes', 'techProjects',
+      'envPenalty', 'cemsRate', 'waterRate', 'wasteTons', 'carbideSlagRate', 'envComplaint', 'envNote',
+      'signDept', 'reviewer', 'signDate'
     ];
 
-    let selectedHazards = new Set(['液氯/氯气', '氢气', '电石库', '甲醇罐区', '二硫化碳', '硫化氢', '锅炉压力容器/热电']);
-    let customAiText = ''; // 若用户点击了 AI 改写/PPT/发言稿，存储在这里
+    // AI 套话黑名单与老科长人话替换词典
+    const CLICHE_MAP = {
+      '全面深化': '扎实推进',
+      '显著提升': '明显提高',
+      '筑牢防线': '守住底线',
+      '行稳致远': '平稳运行',
+      '抓铁有痕': '落到实处',
+      '久久为功': '长期坚持',
+      '值得注意的是': '需要说明的是',
+      '总而言之': '总体看',
+      '综上所述': '总的来看',
+      '保驾护航': '做好保障',
+      '坚实基础': '基础',
+      '再上新台阶': '继续改善',
+      '闭环生态': '闭环管理',
+      '赋能': '支撑',
+      '抓手': '重点',
+      '切实': '逐项',
+      '全方位': '全流程',
+      '多维度': '多方面',
+      '深刻认识到': '清醒看到',
+      '持续发力': '继续盯紧',
+      '有力推动': '带动',
+      '有机结合': '结合',
+      '提质增效': '改进实效',
+      '固本强基': '打牢基础',
+      '协同发力': '配合落实',
+      '稳步推进': '按计划完成',
+      '不断深化': '继续细化'
+    };
+
+    let selectedHazards = new Set(HAZARDS);
+    let customAiText = '';
     let editMode = false;
-    let radarHighlight = false;
+    let radarHighlight = true; // 默认轻度标红 XX 防漏填
 
     function esc(s) {
       return String(s ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
@@ -304,28 +398,29 @@
       const v = (document.getElementById(id)?.value || '').trim();
       return v === '' ? fallback : v;
     }
-    function calcHazardRate() {
-      const found = Number(document.getElementById('hazardFound').value);
-      const fixed = Number(document.getElementById('hazardFixed').value);
-      if (found > 0 && !isNaN(fixed) && fixed >= 0) {
-        return Math.min(100, (fixed / found) * 100).toFixed(2) + '%';
+    // 彻底修复 %% 双百分号 Bug
+    function fmtPct(id, fallback = 'XX') {
+      const raw = (document.getElementById(id)?.value || '').trim().replace(/%+$/g, '');
+      return raw === '' ? `${fallback}%` : `${raw}%`;
+    }
+    function calcRatio(doneId, totalId) {
+      const t = Number(document.getElementById(totalId)?.value);
+      const d = Number(document.getElementById(doneId)?.value);
+      if (t > 0 && document.getElementById(doneId).value !== '' && !isNaN(d) && d >= 0) {
+        return Math.min(100, (d / t) * 100).toFixed(2) + '%';
       }
       return 'XX%';
     }
 
     function renderHazardChips() {
-      const box = document.getElementById('hazardChips');
-      box.innerHTML = HAZARDS.map(h =>
+      document.getElementById('hazardChips').innerHTML = HAZARDS.map(h =>
         `<span class="chip ${selectedHazards.has(h) ? 'on' : ''}" onclick="toggleHazard('${h}')">${h}</span>`
       ).join('');
     }
-
     function toggleHazard(h) {
       if (selectedHazards.has(h)) selectedHazards.delete(h);
       else selectedHazards.add(h);
-      renderHazardChips();
-      saveDraft();
-      renderPreview();
+      renderHazardChips(); saveDraft(); renderPreview();
     }
 
     function getDraftData() {
@@ -333,16 +428,13 @@
       for (const id of FIELD_IDS) obj[id] = document.getElementById(id)?.value || '';
       return obj;
     }
-
     function saveDraft() {
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(getDraftData())); } catch {}
     }
-
     function loadDraft() {
       try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (!raw) return;
-        const d = JSON.parse(raw);
+        const d = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+        if (!d) return;
         if (Array.isArray(d.hazards)) selectedHazards = new Set(d.hazards);
         for (const id of FIELD_IDS) {
           const el = document.getElementById(id);
@@ -351,141 +443,193 @@
       } catch {}
     }
 
-    // 确定性朴实公文引擎（默认 0 AI 调用、老安环科长口吻）
+    // 行业级车间工艺行话（按勾选精准展开）
+    function buildProcessDetail() {
+      const lines = [];
+      if (selectedHazards.has('液氯/氯气')) lines.push('液氯充装万向节及金属软管完好性、汽化器运行和氯气吸收塔碱液有效浓度');
+      if (selectedHazards.has('氢气')) lines.push('氢气系统防泄漏监测、置换氧含量控制及防雷防静电接地');
+      if (selectedHazards.has('PVC/乙炔')) lines.push('电石乙炔发生器含氧量与正压控制、氯乙烯精馏及聚合釜超温超压联锁');
+      if (selectedHazards.has('电石库')) lines.push('电石库防雨防潮、乙炔浓度监测和机械通风设施');
+      if (selectedHazards.has('甲醇罐区')) lines.push('甲醇合成温度、储罐液位高高联锁及装卸鹤管防静电跨接');
+      if (selectedHazards.has('粘胶/二硫化碳')) lines.push('二硫化碳储槽水封氮封、纺练车间负压排风与CS₂报警联锁');
+      if (selectedHazards.has('硫化氢')) lines.push('酸站及污水处理区H₂S报警监测与便携式气体检测仪配备');
+      if (selectedHazards.has('热电/锅炉压力容器')) lines.push('锅炉“四管”防磨防爆、脱硫脱硝设施及压力容器管线定期检验');
+      return lines.length ? lines.join('；') : '重点危化装置和重大危险源设施状态';
+    }
+
     function buildStandardReport() {
       const company = val('company', 'XX公司');
       const year = val('year', '2026');
       const nextYear = String((parseInt(year, 10) || 2026) + 1);
+      const isEhs = document.getElementById('reportScope').value === 'ehs';
       const alias = (document.getElementById('deptAlias').value || '').trim();
       const realCase = (document.getElementById('realCase').value || '').trim();
       const realPain = (document.getElementById('realPain').value || '').trim();
+      const yoyNote = (document.getElementById('yoyNote').value || '').trim();
+      const yoyInvest = (document.getElementById('yoyInvest').value || '').trim();
       const hList = Array.from(selectedHazards);
-      const hText = hList.length ? hList.join('、') : '涉危重点工艺';
-      const hazRate = calcHazardRate();
-      document.getElementById('hazardRateTag').textContent = `整改率：${hazRate === 'XX%' ? '—' : hazRate}`;
+      const hText = hList.length ? hList.join('、') : '涉危重点装置';
 
-      const acc = val('accidents');
-      const deaths = val('deaths');
-      const severe = val('severe');
-      const minor = val('minor');
-      const fireLeak = val('fireLeakNote', '未发生火灾爆炸、较大以上泄漏');
-      const occ = val('occNote', '未发生新发职业病事件');
-      const certRate = val('certRate', '100') + '%';
-      const fireRate = val('fireRate', '100') + '%';
-      const majorHRate = val('majorHazardRate', '100') + '%';
-      const permitRate = val('permitRate', 'XX') + '%';
-      const invTarget = val('investTarget', 'XX');
-      const invWan = val('investWan', 'XX');
+      const hazRate = calcRatio('hazardFixed', 'hazardFound');
+      const majorRate = calcRatio('majorHazardFixed', 'majorHazardFound');
+      const actionRate = calcRatio('actionDone', 'actionTotal');
+      document.getElementById('hazRateMini').textContent = hazRate === 'XX%' ? '' : `整改率 ${hazRate}`;
 
-      const healthFocus = ['二硫化碳', '硫化氢'].filter(x => selectedHazards.has(x));
-      const healthStr = healthFocus.length ? `尘毒噪及${healthFocus.join('、')}` : '尘毒噪等职业病危害因素';
+      const title = isEhs ? `${company}${year}年度安全环保工作总结` : `${company}${year}年度安全生产工作总结`;
+      const audience = document.getElementById('audience').value;
+      const openingTail =
+        audience === 'reg'
+          ? '严格落实安全生产治本攻坚三年行动（2024—2026年）收官要求和排污许可监管规定。'
+          : audience === 'internal'
+            ? '把现场违章、外委队伍和设备隐患盯到人、盯到班组。'
+            : '围绕安全生产治本攻坚三年行动收官任务和绿色合规运行，稳住装置安稳长满优。';
 
-      const drillFocus = [];
-      if (selectedHazards.has('液氯/氯气')) drillFocus.push('氯气泄漏');
-      if (selectedHazards.has('甲醇罐区')) drillFocus.push('甲醇泄漏');
-      if (selectedHazards.has('电石库')) drillFocus.push('电石遇水');
-      if (selectedHazards.has('硫化氢')) drillFocus.push('硫化氢中毒');
-      if (selectedHazards.has('锅炉压力容器/热电')) drillFocus.push('锅炉事故');
-      const drillStr = drillFocus.length ? drillFocus.join('、') + '、火灾爆炸' : '危化品泄漏、火灾爆炸';
+      const intro = `${year}年，${company}紧盯${hText}等装置运行实际，${openingTail}全年发生生产安全事故${val('accidents')}起（死亡${val('deaths')}人、重伤${val('severe')}人、轻伤${val('minor')}人）；${val('fireLeakNote', '未发生火灾爆炸、较大以上泄漏')}；${val('occNote', '未发生新发职业病事件')}${isEhs ? `；环保行政处罚${val('envPenalty')}起` : ''}。${yoyNote ? `${yoyNote}。` : ''}现将全年情况总结如下。`;
 
-      const title = `${company}${year}年度安全工作总结`;
       const kpiRows = [
-        ['生产安全事故起数', '0', acc],
-        ['死亡 / 重伤人数', '0', `${deaths} / ${severe}`],
-        ['轻伤人数', '—', minor],
-        ['隐患整改率', '100%', hazRate],
-        ['重大隐患挂牌督办完成率', '100%', majorHRate],
-        ['特种作业人员持证率', '100%', certRate],
-        ['消防设施完好率', '100%', fireRate],
-        ['安全投入（万元）', invTarget, invWan],
+        ['生产安全事故起数', '0', val('accidents'), '—'],
+        ['死亡 / 重伤人数', '0', `${val('deaths')} / ${val('severe')}`, '—'],
+        ['轻伤人数', val('minorTarget', '≤1'), val('minor'), '—'],
+        ['隐患整改率', '100%', hazRate, '—'],
+        ['重大隐患销号率', '100%', majorRate, '—'],
+        ['治本攻坚任务完成率', '100%', actionRate, '—'],
+        ['包保责任人履职率', '100%', fmtPct('baobaoRate', '100'), '—'],
+        ['特种作业持证率', '100%', fmtPct('certRate', '100'), '—'],
+        ['特种设备定检率', '100%', fmtPct('specialEquipRate', '100'), '—'],
+        ['安全投入（万元）', val('investTarget'), val('investWan'), yoyInvest || '—'],
+      ];
+      if (isEhs) {
+        kpiRows.push(['CEMS废气/废水达标率', '100%', `${fmtPct('cemsRate', '100')} / ${fmtPct('waterRate', '100')}`, '—']);
+        kpiRows.push(['环保行政处罚（起）', '0', val('envPenalty'), '—']);
+      }
+
+      const healthFocus = ['粘胶/二硫化碳', '硫化氢'].filter(x => selectedHazards.has(x));
+      const healthStr = healthFocus.length ? `尘毒噪及${healthFocus.join('、')}` : '尘毒噪等职业危害因素';
+
+      const mainPs = [
+        `（一）压实责任与奖惩兑现。${alias ? `围绕${alias}等单元，` : ''}修订全员安全责任制${val('respItems')}项，签订责任书${val('respSigned')}份，考核${val('respChecks')}次。全年召开安委会${val('committeeMtgs')}次、安全例会${val('regularMtgs')}次，协调解决重大问题${val('majorIssues')}项。全年累计兑现安全考核罚款${val('fineWan')}万元，发放隐患排查举报奖励${val('rewardWan')}万元，评选红旗/示范班组${val('redFlagTeams')}个。`,
+        `（二）治本攻坚收官与双重预防。对照治本攻坚三年行动（2024—2026年）清单，全年完成任务${val('actionDone')}/${val('actionTotal')}项（完成率${actionRate}）。更新岗位风险清单${val('riskTotal')}项，其中重大风险${val('riskMajor')}项、较大风险${val('riskLarger')}项。开展各类检查${val('inspectCount')}次，查出隐患${val('hazardFound')}项、整改${val('hazardFixed')}项（整改率${hazRate}）；重大隐患${val('majorHazardFound')}项、已销号${val('majorHazardFixed')}项（销号率${majorRate}）。双控数字化巡检到位率${fmtPct('doubleCtrlRate')}。`,
+        `（三）严管重大危险源与工艺风险。落实三类包保责任人（主要/技术/操作负责人）履职要求，包保履职率${fmtPct('baobaoRate', '100')}。重点盯防：${buildProcessDetail()}。全年完成安全仪表联锁核查${val('interlockChecks')}项，特种设备定期检验率${fmtPct('specialEquipRate', '100')}。`,
+        `（四）严格特殊作业与检维修票证。按GB 30871-2022严格管控动火、受限空间、盲板抽堵、高处、吊装、临时用电等作业，抓死能量隔离、气体复测与现场专人监护。全年办票${val('permitCount')}张，查处违章${val('violationCount')}起，票证抽查合格率${fmtPct('permitRate')}。${realCase ? `${realCase}` : ''}`,
+        `（五）管住承包商全周期。严审准入资质、入厂三级教育与作业交底，全年审查承包商${val('contractorCount')}家，培训${val('contractorTrained')}人次，查处外委违章${val('contractorViolations')}起，清退${val('contractorRemoved')}家。`,
+        `（六）培训演练、职业健康与消防。开展培训${val('trainSessions')}场次、${val('trainPeople')}人次，特种作业持证率${fmtPct('certRate', '100')}。修订预案及现场处置方案${val('planItems')}项，开展实战演练${val('drillCount')}次，补充应急物资${val('ppeItems')}项。组织${healthStr}检测及体检${val('healthChecks')}人；消防设施完好率${fmtPct('fireRate', '100')}，整改通道隐患${val('fireFixes')}处。`,
+        `（七）安全投入与设备技改。按财资〔2022〕136号标准足额提取安全费用（提取率${fmtPct('feeExtractRate', '100')}），实际投入${val('investWan')}万元（目标${val('investTarget')}万元），完成报警联锁、人员定位、老旧管线更新等项目${val('techProjects')}项。`
       ];
 
-      const sections = [
-        {
-          h: '二、主要工作完成情况',
-          ps: [
-            `（一）压实各级安全责任。${alias ? `围绕${alias}等生产单元，` : ''}修订全员安全生产责任制${val('respItems')}项，签订责任书${val('respSigned')}份，开展责任制考核${val('respChecks')}次，结果直接与绩效、评优挂钩。全年召开安委会${val('committeeMtgs')}次、安全例会${val('regularMtgs')}次，协调解决重点安全问题${val('majorIssues')}项。`,
-            `（二）盯紧隐患排查与整改闭环。组织岗位风险重新辨识，更新风险清单${val('riskTotal')}项，其中重大风险${val('riskMajor')}项、较大风险${val('riskLarger')}项。全年开展日常、专项、季节性及节假日检查${val('inspectCount')}次，共排查隐患${val('hazardFound')}项，已完成整改${val('hazardFixed')}项，整改率${hazRate}；重大隐患实行挂牌督办、逐项销号。`,
-            `（三）严管重大危险源与重点部位。重点对${hText}落实包保责任制和“一源一策”。定期核查安全仪表联锁、可燃有毒气体报警器、紧急切断和泄压设施状态，全年完成联锁投用率核查${val('interlockChecks')}项，严格执行变更论证程序，未经审批不擅自变更工艺或设备。`,
-            `（四）严格特殊作业和检维修票证。按GB 30871落实动火、受限空间、高处、吊装、盲板抽堵、临时用电、断路等作业分级审批，作业前必须做JSA分析、能量隔离和气体检测，现场专人监护。全年办理特殊作业票${val('permitCount')}张，查处各类违章${val('violationCount')}起，票证抽查合格率${permitRate}。${realCase ? `其中，${realCase}` : ''}`,
-            `（五）管住承包商和外委施工队伍。严格执行资质审查、安全协议签订、入厂三级教育、作业交底和现场巡查，建立退出机制。全年审查承包商${val('contractorCount')}家，培训${val('contractorTrained')}人次，查处承包商违章${val('contractorViolations')}起，清退${val('contractorRemoved')}家。`,
-            `（六）抓好培训演练与职业健康消防。全年组织三级教育、复岗培训、实操及事故案例警示${val('trainSessions')}场次、${val('trainPeople')}人次，班组竞赛${val('teamComp')}次，特种作业持证率${certRate}。修订应急预案及现场处置方案${val('planItems')}项，开展${drillStr}等演练${val('drillCount')}次，补充应急物资${val('ppeItems')}项。完成${healthStr}检测及防护用品检查，组织职业健康体检${val('healthChecks')}人；消防设施完好率${fireRate}，清理整改疏散通道${val('fireFixes')}处。`,
-            `（七）落实安全投入和技改。全年实际投入安全费用${invWan}万元（目标${invTarget}万元），完成报警联锁改造、人员定位、老旧设备更新等项目${val('techProjects')}项，加强装置腐蚀减薄检测与预防性维修。`
-          ]
-        },
-        {
-          h: '三、存在的主要问题',
-          ps: [
-            `1. 基层执行不均衡。部分车间和班组对风险自查主动性不够，检查压力传导存在逐级衰减现象。`,
-            `2. 承包商和检维修环节仍易反复出问题。部分外委人员流动性大，安全交底和监护落实不到位。`,
-            `3. 特殊作业现场执行仍有毛刺。个别票证存在气体检测间隔超时、监护人临时离岗、隔离确认不细等苗头。`,
-            `4. ${realPain ? realPain : `老旧装置腐蚀减薄风险仍在。${hText}部分管线和阀门受介质腐蚀影响，需要持续测厚追踪并安排检修更换。`}`,
-            `5. 部分隐患整改停留在表面，同类问题在不同周期重复出现，溯源分析还不够彻底。`,
-            `6. 异常工况实战演练偏少，个别员工遇到突发泄漏或联锁跳车时处置不够果断。`
-          ]
-        },
-        {
-          h: `四、${nextYear}年重点工作打算`,
-          ps: [
-            `1. 按治本攻坚清单逐项啃硬骨头，把${hText}及老旧装置列入年度重点督办。`,
-            `2. 严控特殊作业，重点盯防动火、受限空间和盲板抽堵，提高现场监护和票证一次合格率。`,
-            `3. 强化承包商考核，对多次违章、管理混乱的队伍直接清退出厂。`,
-            `4. 抓好设备腐蚀减薄检测和检维修质量把关，减少非计划停车和带病运行。`,
-            `5. 多搞贴近真实工况的“无脚本”桌面推演和班组现场拉练，练熟第一响应。`,
-            `6. 盯紧${healthStr}防护用品佩戴规范和现场告知，落实隐患举报奖励制度。`
-          ]
-        }
+      if (isEhs) {
+        const slagPart = selectedHazards.has('电石库') || selectedHazards.has('PVC/乙炔')
+          ? `电石渣综合利用率${fmtPct('carbideSlagRate')}，` : '';
+        mainPs.push(`（八）生态环境保护与合规排放。废气CEMS在线监测达标率${fmtPct('cemsRate', '100')}，废水总排口达标率${fmtPct('waterRate', '100')}，全年合规转移处置危险废物${val('wasteTons')}吨，${slagPart}全年环保信访投诉${val('envComplaint')}起、环保行政处罚${val('envPenalty')}起。${(document.getElementById('envNote').value || '').trim()}`);
+      }
+
+      const problems = [
+        `1. 基层执行存在温差。部分车间班组风险自查流于形式，隐患排查仍靠安环部门查、靠检查组逼。`,
+        `2. 外委和检维修仍是高风险区。个别承包商人员流动性大，入厂教育与作业现场监护衔接不紧。`,
+        `3. 特殊作业细节仍有违章苗头。存在气体复测超间隔、监护人临时离岗、隔离牌挂锁确认不细等问题。`,
+        `4. ${realPain || `老旧装置腐蚀减薄风险仍在。${hText}部分管线与法兰受腐蚀介质影响，须结合大修窗口逐批更换。`}`,
+        isEhs ? `5. 环保设施长周期运行维护和危废暂存台账规范性还需加密抽查，防止因工艺波动引发瞬时超标。` : `5. 部分同类隐患在不同周期反复出现，根本原因分析与考核闭环力度还不够。`,
+        `6. 无脚本应急演练比例偏低，部分岗位员工面对异常工况处置不够果断。`
       ];
 
-      const intro = `${year}年，${company}围绕${hText}等装置运行实际，抓实全员安全责任、双重预防、特殊作业和承包商管理。全年发生生产安全事故${acc}起（其中死亡${deaths}人、重伤${severe}人、轻伤${minor}人）；${fireLeak}；${occ}。现将全年工作总结如下。`;
+      const tasks2027 = [
+        ['1', `治本攻坚三年行动收官问题“回头看”及老旧装置评估`, alias || '安环部/生产部', '2027年Q2前', '遗留项100%闭环'],
+        ['2', `GB 30871特殊作业票证与监护人专项抽查`, '安环部/各分厂', '全年常态化', '合格率≥98%，严查无票/离岗'],
+        ['3', `承包商准入清退与记分考核机制`, '安环部/设备工程', '2027年Q1起', '高风险违章直接清退'],
+        ['4', `重点装置腐蚀减薄测厚与预防性检维修`, '设备部/各车间', '结合春/秋检', '台账完好，消除带病运行'],
+        ['5', `异常工况与无脚本应急演练拉练`, '安环部/应急队', '每季度1次', '全年不少于12次演练'],
+      ];
+      if (isEhs) tasks2027.push(['6', `废气/废水在线监测、危废转移与排污许可核查`, '安环部/环保车间', '全年常态化', '环保处罚0起，达标率100%']);
 
-      return { title, intro, kpiRows, sections };
+      return {
+        title, intro, kpiRows,
+        sections: [
+          { h: '二、主要工作及成效', ps: mainPs },
+          { h: '三、存在的主要问题', ps: problems },
+          { h: `四、${nextYear}年重点工作安排`, ps: [`${nextYear}年紧扣“巩固治本攻坚成果、防重大风险、治重复隐患”主线，具体重点任务按附表挂账督办、季度考核。`] }
+        ],
+        tasks2027,
+        nextYear,
+        signDept: val('signDept', '安全环保部'),
+        reviewer: (document.getElementById('reviewer').value || '').trim(),
+        signDate: val('signDate', `${year}年12月`)
+      };
     }
 
     function reportToPlainText(r) {
-      let out = `${r.title}\n\n${r.intro}\n\n一、年度安全指标完成情况\n`;
-      for (const row of r.kpiRows) out += `${row[0]}：目标 ${row[1]} ｜ 实际 ${row[2]}\n`;
-      for (const sec of r.sections) {
-        out += `\n${sec.h}\n` + sec.ps.map(p => p + '\n').join('');
-      }
+      let out = `${r.title}\n\n${r.intro}\n\n一、年度安全环保指标完成情况\n`;
+      for (const row of r.kpiRows) out += `${row[0]}｜目标:${row[1]}｜实际:${row[2]}｜同比:${row[3]}\n`;
+      for (const sec of r.sections) out += `\n${sec.h}\n` + sec.ps.join('\n') + '\n';
+      out += `\n附表：${r.nextYear}年重点工作任务分解表\n`;
+      for (const t of r.tasks2027) out += `${t[0]}. ${t[1]}（牵头：${t[2]}｜时限：${t[3]}｜标准：${t[4]}）\n`;
+      out += `\n${r.signDept}\n${r.reviewer ? `审核：${r.reviewer}\n` : ''}${r.signDate}`;
       return out.trim();
     }
 
-    function highlightCliches(htmlStr) {
-      if (!radarHighlight) return htmlStr;
+    function decorateMarks(htmlStr) {
       let res = htmlStr;
-      for (const w of AI_CLICHES) {
-        res = res.replaceAll(w, `<mark class="ai-hit">${w}</mark>`);
+      if (radarHighlight) {
+        for (const w of Object.keys(CLICHE_MAP)) {
+          res = res.replaceAll(w, `<mark class="ai-hit" title="建议改：${CLICHE_MAP[w]}">${w}</mark>`);
+        }
       }
+      // 始终轻度标红漏填的 XX，防止社死
+      res = res.replaceAll('XX', `<mark class="xx-hit">XX</mark>`);
       return res;
+    }
+
+    function updateBadges(plain) {
+      const xxCount = (plain.match(/XX/g) || []).length;
+      const xxEl = document.getElementById('xxBadge');
+      xxEl.textContent = xxCount === 0 ? '待补 XX：0（可交差）' : `待补 XX：${xxCount} 处`;
+      xxEl.className = xxCount === 0 ? 'pill pill-ok' : 'pill pill-warn';
+
+      let hits = 0;
+      for (const w of Object.keys(CLICHE_MAP)) hits += plain.split(w).length - 1;
+      const score = Math.max(0, 100 - hits * 5);
+      const scEl = document.getElementById('scoreBadge');
+      scEl.textContent = `实干度：${score}%`;
+      scEl.className = score >= 90 ? 'pill pill-ok' : 'pill pill-warn';
     }
 
     function renderPreview() {
       const box = document.getElementById('previewBox');
       if (customAiText) {
+        updateBadges(customAiText);
         const htmlLines = customAiText.split(/\r?\n/).map(line => {
           const t = line.trim();
-          if (!t) return '<div style="height:8px;"></div>';
-          if (/^【.*】$/.test(t) || /^[一二三四五]、/.test(t)) return `<h2>${highlightCliches(esc(t))}</h2>`;
-          return `<p style="text-indent:${t.startsWith('-') ? '0' : '2em'};">${highlightCliches(esc(t))}</p>`;
+          if (!t) return '<div style="height:6px;"></div>';
+          if (/^【.*】$/.test(t) || /^[一二三四五]、/.test(t) || /^附表/.test(t)) return `<h2>${decorateMarks(esc(t))}</h2>`;
+          return `<p style="text-indent:${t.startsWith('-') ? '0' : '2em'};">${decorateMarks(esc(t))}</p>`;
         }).join('');
         box.innerHTML = htmlLines;
         return;
       }
 
       const r = buildStandardReport();
-      const rowsHtml = r.kpiRows.map(row => `<tr><td>${esc(row[0])}</td><td>${esc(row[1])}</td><td>${esc(row[2])}</td></tr>`).join('');
-      const secsHtml = r.sections.map(s => `<h2>${esc(s.h)}</h2>` + s.ps.map(p => `<p>${highlightCliches(esc(p))}</p>`).join('')).join('');
+      updateBadges(reportToPlainText(r));
+      const kpiHtml = r.kpiRows.map(row => `<tr><td>${esc(row[0])}</td><td>${esc(row[1])}</td><td>${decorateMarks(esc(row[2]))}</td><td>${esc(row[3])}</td></tr>`).join('');
+      const secsHtml = r.sections.map(s => `<h2>${esc(s.h)}</h2>` + s.ps.map(p => `<p>${decorateMarks(esc(p))}</p>`).join('')).join('');
+      const taskHtml = r.tasks2027.map(t => `<tr><td>${t[0]}</td><td style="text-align:left;">${esc(t[1])}</td><td>${esc(t[2])}</td><td>${esc(t[3])}</td><td>${esc(t[4])}</td></tr>`).join('');
 
       box.innerHTML = `
-        <h1>${esc(r.title)}</h1>
-        <p>${highlightCliches(esc(r.intro))}</p>
-        <h2>一、年度安全指标完成情况</h2>
+        <h1>${decorateMarks(esc(r.title))}</h1>
+        <p>${decorateMarks(esc(r.intro))}</p>
+        <h2>一、年度安全环保指标完成情况</h2>
         <table>
-          <thead><tr><th>指标</th><th>年度目标</th><th>实际完成</th></tr></thead>
-          <tbody>${rowsHtml}</tbody>
+          <thead><tr><th>指标名称</th><th>年度目标</th><th>实际完成</th><th>同比</th></tr></thead>
+          <tbody>${kpiHtml}</tbody>
         </table>
         ${secsHtml}
+        <h2>附表：${esc(r.nextYear)}年重点安全环保工作任务分解表</h2>
+        <table>
+          <thead><tr><th style="width:36px;">序</th><th>重点工作事项</th><th>牵头部门</th><th>完成时限</th><th>验收标准</th></tr></thead>
+          <tbody>${taskHtml}</tbody>
+        </table>
+        <div class="sign-block">
+          <div>${esc(r.signDept)}</div>
+          ${r.reviewer ? `<div>审核：${esc(r.reviewer)}</div>` : ''}
+          <div>${esc(r.signDate)}</div>
+        </div>
       `;
     }
 
@@ -495,59 +639,68 @@
       return reportToPlainText(buildStandardReport());
     }
 
+    function runAiFlavorRadar() {
+      const text = getCurrentPlainText();
+      const hits = [];
+      let total = 0;
+      for (const w of Object.keys(CLICHE_MAP)) {
+        const c = text.split(w).length - 1;
+        if (c > 0) { hits.push(`${w}(${c})→${CLICHE_MAP[w]}`); total += c; }
+      }
+      const rb = document.getElementById('radarBox');
+      const fixBtn = document.getElementById('fixClicheBtn');
+      rb.style.display = 'block';
+      if (hits.length === 0) {
+        rb.style.background = '#F0FDF4'; rb.style.borderColor = '#BBF7D0'; rb.style.color = '#166534';
+        rb.innerHTML = `✅ <b>体检通过！未检出高频 AI 套话词</b>。请同时留意标红的 <b>XX</b> 占位符是否全部填齐。`;
+        fixBtn.style.display = 'none';
+      } else {
+        rb.style.background = '#FFFBEB'; rb.style.borderColor = '#FDE68A'; rb.style.color = '#92400E';
+        rb.innerHTML = `⚠️ 检出 <b>${total}</b> 处套话词：${hits.join(' ； ')}。可点击右侧「🔧 一键换人话」批量洗稿！`;
+        fixBtn.style.display = 'inline-block';
+      }
+      renderPreview();
+    }
+
+    function autoReplaceCliches() {
+      let text = getCurrentPlainText();
+      let changed = 0;
+      for (const [bad, good] of Object.entries(CLICHE_MAP)) {
+        const parts = text.split(bad);
+        if (parts.length > 1) { changed += parts.length - 1; text = parts.join(good); }
+      }
+      if (!changed) return showToast('没有需要替换的套话词');
+      customAiText = text;
+      if (editMode) document.getElementById('rawEditor').value = text;
+      document.getElementById('btnRestore').style.display = 'inline-block';
+      runAiFlavorRadar();
+      showToast(`已将 ${changed} 处套话词替换为老科长人话！`);
+    }
+
     function toggleEditMode() {
       const box = document.getElementById('previewBox');
       const ed = document.getElementById('rawEditor');
       const btn = document.getElementById('toggleEditBtn');
       if (!editMode) {
         ed.value = getCurrentPlainText();
-        box.style.display = 'none';
-        ed.style.display = 'block';
-        btn.textContent = '👁 返回排版预览';
-        editMode = true;
+        box.style.display = 'none'; ed.style.display = 'block';
+        btn.textContent = '👁 返回预览'; editMode = true;
       } else {
         customAiText = ed.value;
         document.getElementById('btnRestore').style.display = 'inline-block';
-        ed.style.display = 'none';
-        box.style.display = 'block';
-        btn.textContent = '✏️ 手动改字';
-        editMode = false;
-        renderPreview();
+        ed.style.display = 'none'; box.style.display = 'block';
+        btn.textContent = '✏️ 手动改字'; editMode = false; renderPreview();
       }
     }
 
     function restoreStandard() {
-      customAiText = '';
-      editMode = false;
+      customAiText = ''; editMode = false;
       document.getElementById('rawEditor').style.display = 'none';
       document.getElementById('previewBox').style.display = 'block';
       document.getElementById('toggleEditBtn').textContent = '✏️ 手动改字';
       document.getElementById('btnRestore').style.display = 'none';
-      renderPreview();
-      showToast('已还原纯本地标准公文');
-    }
-
-    // 去 AI 味体检雷达
-    function runAiFlavorRadar() {
-      const text = getCurrentPlainText();
-      const hits = [];
-      let totalHits = 0;
-      for (const word of AI_CLICHES) {
-        const count = text.split(word).length - 1;
-        if (count > 0) { hits.push(`${word}(${count})`); totalHits += count; }
-      }
-      const score = Math.max(0, 100 - totalHits * 6);
-      const rb = document.getElementById('radarBox');
-      rb.style.display = 'block';
-      radarHighlight = hits.length > 0;
-      if (hits.length === 0) {
-        rb.style.background = '#F0FDF4'; rb.style.borderColor = '#BBF7D0'; rb.style.color = '#166534';
-        rb.innerHTML = `✅ <b>实干度评分：100%</b> — 未检出常见 AI 套话/空话词，完全像老安环科长手敲稿！`;
-      } else {
-        rb.style.background = '#FFFBEB'; rb.style.borderColor = '#FDE68A'; rb.style.color = '#92400E';
-        rb.innerHTML = `⚠️ <b>实干度评分：${score}%</b> — 检出 ${totalHits} 处高频套话词（已在正文标黄）：<b>${hits.join('、')}</b>。可点「手动改字」或「老科长去套话润色」处理。`;
-      }
-      if (!editMode) renderPreview();
+      document.getElementById('fixClicheBtn').style.display = 'none';
+      renderPreview(); showToast('已还原纯本地标准公文');
     }
 
     async function runAiExtract() {
@@ -565,29 +718,25 @@
         let filled = 0;
         for (const [k, v] of Object.entries(data.metrics || {})) {
           const el = document.getElementById(k);
-          if (el && v !== '' && v !== null && v !== undefined) {
-            el.value = String(v);
-            filled++;
-          }
+          if (el && v !== '' && v !== null && v !== undefined) { el.value = String(v); filled++; }
         }
-        customAiText = '';
-        saveDraft();
-        renderPreview();
-        showToast(`✨ 已自动填入 ${filled} 项数据！请核对准确性`);
+        customAiText = ''; saveDraft(); renderPreview();
+        showToast(`✨ 已自动填入 ${filled} 项数据，请逐项核对！`);
       } catch (err) { alert(err.message); }
       finally { btn.disabled = false; btn.textContent = '自动抓取并填入下方表单'; }
     }
 
     async function runAiRewrite(mode) {
       const draftText = getCurrentPlainText();
-      const map = { polish: 'btnPolish', ppt: 'btnPpt', speech: 'btnSpeech' };
+      const audience = document.getElementById('audience').value;
+      const map = { polish: 'btnPolish', problem: 'btnProb', ppt: 'btnPpt', speech: 'btnSpeech' };
       const btn = document.getElementById(map[mode]);
-      const oldLabel = btn.textContent;
+      const old = btn.textContent;
       btn.disabled = true; btn.textContent = '生成中...';
       try {
         const res = await fetch('/api/safety/rewrite', {
           method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ mode, draftText })
+          body: JSON.stringify({ mode, audience, draftText })
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || '生成失败');
@@ -596,97 +745,124 @@
         document.getElementById('rawEditor').style.display = 'none';
         document.getElementById('previewBox').style.display = 'block';
         document.getElementById('btnRestore').style.display = 'inline-block';
-        radarHighlight = false;
-        renderPreview();
         runAiFlavorRadar();
       } catch (err) { alert(err.message); }
-      finally { btn.disabled = false; btn.textContent = oldLabel; }
+      finally { btn.disabled = false; btn.textContent = old; }
     }
 
     async function copyFullText() {
       await navigator.clipboard.writeText(getCurrentPlainText());
-      showToast('全文已复制！可直接粘贴进 Word 或微信');
+      showToast('全文已复制！');
     }
 
-    // 导出 Word / WPS 原生兼容公文排版 (.doc)
     function exportWordDoc() {
-      const wasHighlighted = radarHighlight;
-      radarHighlight = false;
+      const oldHl = radarHighlight; radarHighlight = false;
       renderPreview();
-      const contentHtml = editMode
-        ? `<pre style="font-family:FangSong,serif;white-space:pre-wrap;line-height:1.8;">${esc(document.getElementById('rawEditor').value)}</pre>`
-        : document.getElementById('previewBox').innerHTML;
-      radarHighlight = wasHighlighted;
-      if (wasHighlighted) renderPreview();
+      // 导出时把红底 XX 高亮标签剥离为纯文本
+      const rawHtml = editMode
+        ? document.getElementById('rawEditor').value.split(/\r?\n/).map(l => `<p>${esc(l)}</p>`).join('')
+        : document.getElementById('previewBox').innerHTML.replace(/<mark[^>]*>([\s\S]*?)<\/mark>/g, '$1');
+      radarHighlight = oldHl;
+      if (oldHl) renderPreview();
 
-      const company = val('company', 'XX公司');
-      const year = val('year', '2026');
       const docHtml = `
         <html xmlns:o="urn:schemas-microsoft-com:office:office"
               xmlns:w="urn:schemas-microsoft-com:office:word"
               xmlns="http://www.w3.org/TR/REC-html40">
-        <head>
-          <meta charset="utf-8" />
+        <head><meta charset="utf-8" />
           <style>
-            body { font-family: "仿宋_GB2312", "FangSong", "Songti SC", serif; font-size: 14pt; line-height: 1.7; color: #000; }
-            h1 { text-align: center; font-family: "黑体", "SimHei", sans-serif; font-size: 20pt; margin: 12pt 0 18pt; }
-            h2 { font-family: "黑体", "SimHei", sans-serif; font-size: 14pt; margin: 14pt 0 6pt; }
-            p { text-indent: 28pt; margin: 4pt 0; }
-            table { border-collapse: collapse; width: 100%; margin: 10pt 0; font-size: 11pt; }
-            th, td { border: 1px solid #000; padding: 5pt 8pt; text-align: center; }
-            th { background: #F1F5F9; font-weight: bold; }
+            body { font-family: "仿宋_GB2312","FangSong","Songti SC",serif; font-size: 14pt; line-height: 1.7; color:#000; }
+            h1 { text-align:center; font-family:"黑体","SimHei",sans-serif; font-size:20pt; margin:10pt 0 16pt; }
+            h2 { font-family:"黑体","SimHei",sans-serif; font-size:14pt; margin:14pt 0 6pt; }
+            p { text-indent:28pt; margin:4pt 0; }
+            table { border-collapse:collapse; width:100%; margin:10pt 0; font-size:10.5pt; font-family:"宋体","SimSun",serif; }
+            th, td { border:1px solid #000; padding:5pt 6pt; text-align:center; }
+            th { background:#F1F5F9; font-weight:bold; }
+            .sign-block { text-align:right; margin-top:24pt; }
           </style>
-        </head>
-        <body>${contentHtml}</body></html>`;
+        </head><body>${rawHtml}</body></html>`;
 
       const blob = new Blob(['\uFEFF', docHtml], { type: 'application/msword;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = url;
-      a.download = `${company}${year}年度安全工作总结.doc`;
-      a.click();
+      a.href = url; a.download = `${val('company','XX公司')}${val('year','2026')}年度安环工作总结.doc`; a.click();
       setTimeout(() => URL.revokeObjectURL(url), 2000);
-      showToast('已导出 Word 公文（WPS/Word 直接打开）');
+      showToast('已导出规范 Word 公文（WPS/Word 直接打开）');
+    }
+
+    function exportJsonBackup() {
+      const blob = new Blob([JSON.stringify(getDraftData(), null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = `${val('company','安环')}-${val('year','2026')}-台账备份.json`; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      showToast('已导出本地 JSON 备份（明年可直接导入对比）');
+    }
+
+    function importJsonBackup(input) {
+      const file = input.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const d = JSON.parse(String(reader.result));
+          if (Array.isArray(d.hazards)) selectedHazards = new Set(d.hazards);
+          for (const id of FIELD_IDS) {
+            const el = document.getElementById(id);
+            if (el && typeof d[id] === 'string') el.value = d[id];
+          }
+          customAiText = ''; renderHazardChips(); saveDraft(); renderPreview();
+          showToast('已恢复 JSON 台账备份！');
+        } catch { alert('JSON 文件格式不正确'); }
+      };
+      reader.readAsText(file);
+      input.value = '';
     }
 
     function fillSample() {
-      const sample = {
-        company: '示例氯碱化工有限公司', year: '2026', deptAlias: '烧碱分厂、PVC车间、热电分厂',
-        realCase: '6月PVC二期停车大修期间，当场叫停外委队伍2起未复测氧含量即拟进塔作业，按考核条款扣罚并停工复训。',
-        realPain: '热电老旧蒸汽管线部分弯头腐蚀减薄严重，受年度停产窗口限制尚有3处待明年春检彻底更换。',
-        accidents: '0', deaths: '0', severe: '0', minor: '1', investTarget: '450', investWan: '482',
+      const s = {
+        company: '示例氯碱化工有限公司', year: '2026', deptAlias: '烧碱分厂、PVC一车间、热电分厂',
+        realCase: '6月PVC二期大修中，当场叫停外委队伍2起未复测氧含量即拟进塔作业，按规定罚款并停工复训。',
+        realPain: '热电老旧蒸汽管线部分弯头腐蚀减薄严重，受停产窗口限制尚有3处待明年春检彻底更换。',
+        yoyNote: '事故起数同比持平，一般隐患总数同比下降11.4%',
+        accidents: '0', deaths: '0', severe: '0', minor: '1', minorTarget: '≤1',
+        investTarget: '450', investWan: '482', feeExtractRate: '100', yoyInvest: '+7.1%',
         respItems: '18', respSigned: '1260', respChecks: '12', committeeMtgs: '4', regularMtgs: '24', majorIssues: '11',
-        riskTotal: '342', riskMajor: '16', riskLarger: '48', inspectCount: '68', hazardFound: '1284', hazardFixed: '1269',
-        majorHazardRate: '100', interlockChecks: '216', permitCount: '1420', violationCount: '18', permitRate: '96.4',
+        actionTotal: '28', actionDone: '28', baobaoRate: '100', riskTotal: '342', riskMajor: '16', riskLarger: '48',
+        inspectCount: '68', hazardFound: '1284', hazardFixed: '1269', majorHazardFound: '3', majorHazardFixed: '3',
+        doubleCtrlRate: '98.6', interlockChecks: '216', specialEquipRate: '100',
+        permitCount: '1420', violationCount: '18', permitRate: '96.4',
         contractorCount: '14', contractorTrained: '386', contractorViolations: '11', contractorRemoved: '2',
-        trainSessions: '46', trainPeople: '2840', certRate: '100', teamComp: '6', planItems: '19', drillCount: '14',
-        ppeItems: '32', healthChecks: '618', fireRate: '100', fireFixes: '9', techProjects: '7'
+        fineWan: '6.8', rewardWan: '2.4', redFlagTeams: '6',
+        trainSessions: '46', trainPeople: '2840', certRate: '100',
+        planItems: '19', drillCount: '14', ppeItems: '32', healthChecks: '618',
+        fireRate: '100', fireFixes: '9', techProjects: '7',
+        envPenalty: '0', cemsRate: '100', waterRate: '100', wasteTons: '412.5', carbideSlagRate: '99.2', envComplaint: '0',
+        envNote: '按期提交排污许可年度执行报告，粘胶CS₂回收装置平稳运行。',
+        signDept: '安全环保部', reviewer: '分管安全副总', signDate: '2026年12月22日'
       };
-      for (const [k, v] of Object.entries(sample)) {
-        const el = document.getElementById(k); if (el) el.value = v;
-      }
-      customAiText = '';
-      saveDraft(); renderPreview();
-      showToast('已填入演示数据，可点击「去 AI 味体检」或「导出 Word」试试！');
+      for (const [k, v] of Object.entries(s)) { const el = document.getElementById(k); if (el) el.value = v; }
+      customAiText = ''; saveDraft(); renderPreview();
+      showToast('已填入示例数据，留意顶部「待补 XX：0（可交差）」！');
     }
 
     function resetAll() {
-      if (!confirm('确认清空本地保存的全部草稿数据？')) return;
+      if (!confirm('确认清空本地保存的全部草稿？')) return;
       localStorage.removeItem(STORAGE_KEY);
       for (const id of FIELD_IDS) {
-        const el = document.getElementById(id);
-        if (!el) continue;
+        const el = document.getElementById(id); if (!el) continue;
         if (id === 'year') el.value = '2026';
+        else if (id === 'audience') el.value = 'group';
+        else if (id === 'reportScope') el.value = 'ehs';
         else if (id === 'fireLeakNote') el.value = '未发生火灾爆炸、较大以上泄漏';
         else if (id === 'occNote') el.value = '未发生新发职业病事件';
+        else if (id === 'signDept') el.value = '安全环保部';
+        else if (id === 'signDate') el.value = '2026年12月';
         else el.value = '';
       }
-      customAiText = '';
-      saveDraft(); renderPreview();
-      showToast('已彻底清空本地数据');
+      customAiText = ''; saveDraft(); renderPreview();
     }
 
-    // 初始化监听
     loadDraft();
     renderHazardChips();
     for (const id of FIELD_IDS) {
@@ -694,8 +870,7 @@
       if (el) el.addEventListener('input', () => {
         customAiText = '';
         document.getElementById('btnRestore').style.display = 'none';
-        saveDraft();
-        if (!editMode) renderPreview();
+        saveDraft(); if (!editMode) renderPreview();
       });
     }
     renderPreview();
