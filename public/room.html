@@ -34,6 +34,15 @@
     let activeWs = null;
     let splitPeople = 0;
     let revealedTriggered = false;
+    let secretsUnlockTriggered = false;
+
+    // 篝火白噪音 Web Audio API 状态
+    let fireAudioOn = false;
+    let fireAudioCtx = null;
+    let fireGainNode = null;
+    let crackleTimer = null;
+    let fireSparks = [];
+    let fireAnimStarted = false;
 
     function esc(s) {
       return String(s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
@@ -79,6 +88,165 @@
       return `${h}:${m}:${s}`;
     }
 
+    // ================= 纯代码合成电子篝火声景（零流量） =================
+    function playWoodCrackle(loud = false) {
+      if (!fireAudioOn || !fireAudioCtx) return;
+      try {
+        const dur = loud ? 0.14 : 0.05;
+        const buf = fireAudioCtx.createBuffer(1, Math.floor(fireAudioCtx.sampleRate * dur), fireAudioCtx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < data.length; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / data.length, 3.2);
+        }
+        const src = fireAudioCtx.createBufferSource();
+        src.buffer = buf;
+        const bp = fireAudioCtx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = loud ? 1100 : 1800 + Math.random() * 1400;
+        const g = fireAudioCtx.createGain();
+        g.gain.value = loud ? 0.25 : 0.08 + Math.random() * 0.08;
+        src.connect(bp).connect(g).connect(fireAudioCtx.destination);
+        src.start();
+      } catch {}
+    }
+
+    function stopCampfireAudio() {
+      fireAudioOn = false;
+      clearInterval(crackleTimer);
+      if (fireAudioCtx) {
+        try { fireAudioCtx.close(); } catch {}
+        fireAudioCtx = null;
+        fireGainNode = null;
+      }
+      const btn = document.getElementById('fireAudioBtn');
+      if (btn) btn.textContent = '🔊 点燃篝火白噪音';
+    }
+
+    function toggleCampfireAudio() {
+      if (fireAudioOn) {
+        stopCampfireAudio();
+        return;
+      }
+      try {
+        fireAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const len = fireAudioCtx.sampleRate * 2;
+        const buf = fireAudioCtx.createBuffer(1, len, fireAudioCtx.sampleRate);
+        const out = buf.getChannelData(0);
+        let lastOut = 0;
+        for (let i = 0; i < len; i++) {
+          const white = Math.random() * 2 - 1;
+          out[i] = (lastOut + 0.02 * white) / 1.02;
+          lastOut = out[i];
+          out[i] *= 2.4;
+        }
+        const noise = fireAudioCtx.createBufferSource();
+        noise.buffer = buf;
+        noise.loop = true;
+
+        const lp = fireAudioCtx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = 360;
+
+        fireGainNode = fireAudioCtx.createGain();
+        const count = Math.max(1, state?.onlineCount || 1);
+        fireGainNode.gain.value = Math.min(0.32, 0.12 + count * 0.04);
+
+        noise.connect(lp).connect(fireGainNode).connect(fireAudioCtx.destination);
+        noise.start();
+        fireAudioOn = true;
+        crackleTimer = setInterval(() => {
+          if (Math.random() < 0.45) playWoodCrackle(false);
+        }, 700);
+        document.getElementById('fireAudioBtn').textContent = '🔇 静音篝火';
+        playWoodCrackle(true);
+      } catch {
+        showToast('当前设备暂不支持音频合成');
+      }
+    }
+
+    function burstSparks(count = 24) {
+      for (let i = 0; i < count; i++) {
+        fireSparks.push({
+          x: 160 + (Math.random() - 0.5) * 44,
+          y: 122 + (Math.random() - 0.5) * 14,
+          vx: (Math.random() - 0.5) * 1.9,
+          vy: -1.4 - Math.random() * 2.8,
+          life: 1,
+          size: 1.8 + Math.random() * 2.4,
+          color: Math.random() > 0.4 ? '#F59E0B' : '#FB7185'
+        });
+      }
+    }
+
+    function startFireAnimation() {
+      if (fireAnimStarted) return;
+      fireAnimStarted = true;
+      const draw = () => {
+        if (isArchivedView) { fireAnimStarted = false; return; }
+        const canvas = document.getElementById('fireCanvas');
+        if (canvas) {
+          const ctx = canvas.getContext('2d');
+          const W = canvas.width, H = canvas.height;
+          const people = Math.max(1, state?.onlineCount || 1);
+          const power = Math.min(1.8, 0.8 + people * 0.18);
+
+          ctx.fillStyle = '#140E0B';
+          ctx.fillRect(0, 0, W, H);
+
+          // 暖光晕
+          const rad = ctx.createRadialGradient(W / 2, H - 30, 8, W / 2, H - 30, 95 * power);
+          rad.addColorStop(0, 'rgba(245,158,11,0.55)');
+          rad.addColorStop(0.55, 'rgba(217,93,57,0.18)');
+          rad.addColorStop(1, 'rgba(20,14,11,0)');
+          ctx.fillStyle = rad;
+          ctx.fillRect(0, 0, W, H);
+
+          // 柴火木头
+          ctx.strokeStyle = '#5C3A21';
+          ctx.lineWidth = 8;
+          ctx.lineCap = 'round';
+          ctx.beginPath(); ctx.moveTo(W / 2 - 42, H - 18); ctx.lineTo(W / 2 + 40, H - 32); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(W / 2 + 42, H - 18); ctx.lineTo(W / 2 - 40, H - 32); ctx.stroke();
+
+          // 动态摇曳火焰
+          const t = Date.now() / 180;
+          const fh = (38 + Math.sin(t) * 6) * Math.min(1.5, power);
+          ctx.fillStyle = '#EA580C';
+          ctx.beginPath();
+          ctx.moveTo(W / 2 - 28, H - 26);
+          ctx.quadraticCurveTo(W / 2 - 10, H - 26 - fh, W / 2 + Math.sin(t * 1.3) * 6, H - 32 - fh);
+          ctx.quadraticCurveTo(W / 2 + 16, H - 26 - fh * 0.85, W / 2 + 28, H - 26);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.fillStyle = '#FCD34D';
+          ctx.beginPath();
+          ctx.moveTo(W / 2 - 14, H - 26);
+          ctx.quadraticCurveTo(W / 2, H - 26 - fh * 0.68, W / 2 + Math.cos(t) * 4, H - 28 - fh * 0.62);
+          ctx.quadraticCurveTo(W / 2 + 10, H - 26 - fh * 0.5, W / 2 + 14, H - 26);
+          ctx.closePath();
+          ctx.fill();
+
+          if (Math.random() < 0.25 * power) burstSparks(1);
+          for (let i = fireSparks.length - 1; i >= 0; i--) {
+            const p = fireSparks[i];
+            p.x += p.vx;
+            p.y += p.vy;
+            p.life -= 0.018;
+            if (p.life <= 0) { fireSparks.splice(i, 1); continue; }
+            ctx.globalAlpha = p.life;
+            ctx.fillStyle = p.color;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.globalAlpha = 1;
+        }
+        requestAnimationFrame(draw);
+      };
+      requestAnimationFrame(draw);
+    }
+
     function compressPhoto(file, maxW = 460, forceJpeg = false) {
       return new Promise((resolve, reject) => {
         const objUrl = URL.createObjectURL(file);
@@ -96,10 +264,7 @@
 
           if (!forceJpeg) {
             const webpUrl = canvas.toDataURL('image/webp', 0.58);
-            if (webpUrl.startsWith('data:image/webp')) {
-              resolve(webpUrl);
-              return;
-            }
+            if (webpUrl.startsWith('data:image/webp')) { resolve(webpUrl); return; }
           }
           resolve(canvas.toDataURL('image/jpeg', forceJpeg ? 0.72 : 0.60));
         };
@@ -154,9 +319,7 @@
 
       try {
         const z = archivedZine;
-        const W = 880;
-        const PAD = 48;
-        const contentW = W - PAD * 2;
+        const W = 880, PAD = 48, contentW = W - PAD * 2;
         const isDark = z.theme === 'midnight';
         const palette = {
           film: { bg: '#F6F2EA', card: '#FFFFFF', ink: '#1A1917', muted: '#6F6A63', accent: '#D95D39' },
@@ -177,18 +340,26 @@
         tCtx.font = '24px Georgia, "Songti SC", sans-serif';
         const editorialLines = z.editorial ? wrapTextLines(tCtx, z.editorial, contentW - 44) : [];
 
-        tCtx.font = '26px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-        const noteEntries = (z.notes || []).slice(0, 10).map(n => ({
+        tCtx.font = '22px -apple-system, "PingFang SC", sans-serif';
+        const movieCast = (z.movie?.cast || []).slice(0, 4).map(c => ({
+          lines: wrapTextLines(tCtx, `${c.name} 饰 ${c.role}：“${c.quote}”`, contentW - 56)
+        }));
+
+        tCtx.font = '26px -apple-system, "PingFang SC", sans-serif';
+        const noteEntries = (z.notes || []).slice(0, 8).map(n => ({
           lines: wrapTextLines(tCtx, `${n.author}：${n.content}`, contentW - 48)
         }));
         const paidEntries = Object.entries(z.paidByPerson || {});
 
         let totalH = 380;
         if (editorialLines.length) totalH += editorialLines.length * 36 + 54;
+        if (z.movie?.title) {
+          totalH += 140;
+          for (const mc of movieCast) totalH += mc.lines.length * 34 + 14;
+        }
         if (paidEntries.length) totalH += 80 + paidEntries.length * 36;
         for (const lp of loadedPhotos) {
-          const ph = Math.round((contentW - 60) * (lp.img.height / lp.img.width));
-          totalH += ph + 96;
+          totalH += Math.round((contentW - 60) * (lp.img.height / lp.img.width)) + 96;
         }
         if (noteEntries.length) {
           totalH += 80;
@@ -197,14 +368,12 @@
         totalH += 130;
 
         const canvas = document.createElement('canvas');
-        canvas.width = W;
-        canvas.height = totalH;
+        canvas.width = W; canvas.height = totalH;
         const ctx = canvas.getContext('2d');
 
         ctx.fillStyle = palette.bg;
         ctx.fillRect(0, 0, W, totalH);
         ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.04)';
-        ctx.lineWidth = 1;
         for (let x = 0; x < W; x += 36) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, totalH); ctx.stroke(); }
         for (let y = 0; y < totalH; y += 36) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
 
@@ -236,18 +405,40 @@
           y += edH + 22;
         }
 
+        // 电影分镜黑胶海报块
+        if (z.movie?.title) {
+          let mH = 112;
+          for (const mc of movieCast) mH += mc.lines.length * 34 + 14;
+          ctx.fillStyle = '#141312';
+          ctx.fillRect(PAD, y, contentW, mH);
+          ctx.fillStyle = '#F59E0B';
+          ctx.font = 'bold 16px ui-monospace, monospace';
+          ctx.fillText(`AI DIRECTOR CUT · ${z.movie.style}`, PAD + 24, y + 32);
+          ctx.fillStyle = '#F4EFE6';
+          ctx.font = 'bold 34px Georgia, sans-serif';
+          ctx.fillText(`《${z.movie.title}》`, PAD + 24, y + 72);
+          ctx.fillStyle = '#9A958E';
+          ctx.font = '16px ui-monospace, monospace';
+          ctx.fillText(z.movie.enTitle || '', PAD + 24, y + 96);
+          let my = y + 128;
+          ctx.font = '22px -apple-system, "PingFang SC", sans-serif';
+          ctx.fillStyle = '#EAE2D3';
+          for (const mc of movieCast) {
+            for (const ln of mc.lines) { ctx.fillText(ln, PAD + 24, my); my += 34; }
+            my += 10;
+          }
+          y += mH + 24;
+        }
+
         ctx.fillStyle = palette.card;
         ctx.fillRect(PAD, y, contentW, 118);
-        ctx.strokeStyle = palette.accent;
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = palette.accent; ctx.lineWidth = 2;
         ctx.strokeRect(PAD, y, contentW, 118);
-
-        const cols = [
+        [
           { num: String(z.stats.momentCount), label: '高光瞬间' },
           { num: String(z.stats.photoCount), label: '拍立得' },
           { num: `¥${z.stats.totalExpenseYuan}`, label: 'AA总花销' }
-        ];
-        cols.forEach((c, idx) => {
+        ].forEach((c, idx) => {
           const cx = PAD + (contentW / 3) * (idx + 0.5);
           ctx.textAlign = 'center';
           ctx.fillStyle = palette.ink;
@@ -280,14 +471,12 @@
           const imgH = Math.round(imgW * (lp.img.height / lp.img.width));
           ctx.fillStyle = '#FFFDF9';
           ctx.fillRect(PAD + 14, y, imgW + 32, imgH + 76);
-          ctx.strokeStyle = '#E5DFD5';
-          ctx.lineWidth = 2;
+          ctx.strokeStyle = '#E5DFD5'; ctx.lineWidth = 2;
           ctx.strokeRect(PAD + 14, y, imgW + 32, imgH + 76);
           ctx.drawImage(lp.img, PAD + 30, y + 16, imgW, imgH);
           ctx.fillStyle = '#1A1917';
           ctx.font = '21px Georgia, sans-serif';
-          const cap = lp.caption ? `“${lp.caption}” — ${lp.author}` : `📸 ${lp.author}`;
-          ctx.fillText(cap, PAD + 30, y + imgH + 54);
+          ctx.fillText(lp.caption ? `“${lp.caption}” — ${lp.author}` : `📸 ${lp.author}`, PAD + 30, y + imgH + 54);
           y += imgH + 96;
         }
 
@@ -296,13 +485,10 @@
           ctx.font = 'bold 28px Georgia, sans-serif';
           ctx.fillText('✨ 现场金句留声', PAD, y + 26);
           y += 58;
-          ctx.font = '26px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+          ctx.font = '26px -apple-system, "PingFang SC", sans-serif';
           for (const ne of noteEntries) {
             ctx.fillStyle = palette.ink;
-            for (const line of ne.lines) {
-              ctx.fillText(line, PAD + 14, y);
-              y += 38;
-            }
+            for (const line of ne.lines) { ctx.fillText(line, PAD + 14, y); y += 38; }
             y += 16;
           }
         }
@@ -335,19 +521,16 @@
     function downloadOfflineHtml() {
       if (!archivedZine) return;
       const z = archivedZine;
-      const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>《${esc(z.title)}》58小时纪念刊</title><style>body{font-family:-apple-system,sans-serif;max-width:600px;margin:0 auto;padding:24px;background:#F6F2EA;color:#1A1917;line-height:1.6}.card{background:#fff;padding:16px;border-radius:14px;border:1px solid #E5DFD5;margin:14px 0}.polaroid{background:#fff;padding:10px 10px 18px;border:1px solid #E5DFD5;margin:14px 0}.polaroid img{width:100%;display:block}</style></head><body><p style="color:#D95D39;font-weight:700;font-size:12px;">58ZY · ARCHIVED ZINE</p><h1>《${esc(z.title)}》</h1><p>封存于 ${new Date(z.archivedAt).toLocaleString()}</p>${z.editorial ? `<div class="card"><b>主编卷首语：</b><br>${esc(z.editorial)}</div>` : ''}<div class="card">瞬间：${z.stats.momentCount} · 拍立得：${z.stats.photoCount} · AA总计：¥${z.stats.totalExpenseYuan}</div>${(z.photos||[]).map(p=>`<div class="polaroid"><img src="${p.content}"><p>${p.caption ? `“${esc(p.caption)}” — ` : '📸 '}${esc(p.author)}</p></div>`).join('')}<div class="card">${(z.notes||[]).map(n=>`<p><b>${esc(n.author)}</b>：${esc(n.content)}</p>`).join('')}</div></body></html>`;
+      const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>《${esc(z.title)}》58小时纪念刊</title><style>body{font-family:-apple-system,sans-serif;max-width:600px;margin:0 auto;padding:24px;background:#F6F2EA;color:#1A1917;line-height:1.6}.card{background:#fff;padding:16px;border-radius:14px;border:1px solid #E5DFD5;margin:14px 0}.movie{background:#141312;color:#F4EFE6;padding:18px;border-radius:14px;margin:14px 0}.polaroid{background:#fff;padding:10px 10px 18px;border:1px solid #E5DFD5;margin:14px 0}.polaroid img{width:100%;display:block}</style></head><body><p style="color:#D95D39;font-weight:700;font-size:12px;">58ZY · ARCHIVED ZINE</p><h1>《${esc(z.title)}》</h1><p>封存于 ${new Date(z.archivedAt).toLocaleString()}</p>${z.editorial ? `<div class="card"><b>主编卷首语：</b><br>${esc(z.editorial)}</div>` : ''}${z.movie?.title ? `<div class="movie"><div style="color:#F59E0B;font-size:11px;">${esc(z.movie.style)}</div><h2>《${esc(z.movie.title)}》</h2>${(z.movie.cast||[]).map(c=>`<p>🎬 <b>${esc(c.name)}</b> 饰 ${esc(c.role)}：“${esc(c.quote)}”</p>`).join('')}</div>` : ''}<div class="card">瞬间：${z.stats.momentCount} · 拍立得：${z.stats.photoCount} · AA总计：¥${z.stats.totalExpenseYuan}</div>${(z.photos||[]).map(p=>`<div class="polaroid"><img src="${p.content}"><p>${p.caption ? `“${esc(p.caption)}” — ` : '📸 '}${esc(p.author)}</p></div>`).join('')}<div class="card">${(z.notes||[]).map(n=>`<p><b>${esc(n.author)}</b>：${esc(n.content)}</p>`).join('')}</div></body></html>`;
       const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = url;
-      a.download = `${z.slug}-纪念杂志.html`;
-      a.click();
+      a.href = url; a.download = `${z.slug}-纪念杂志.html`; a.click();
       setTimeout(() => URL.revokeObjectURL(url), 2000);
     }
 
     function tryPrint() {
-      const ua = navigator.userAgent;
-      if (/MicroMessenger|QQ\/|Weibo|XiaoHongShu/i.test(ua)) {
+      if (/MicroMessenger|QQ\/|Weibo|XiaoHongShu/i.test(navigator.userAgent)) {
         showToast('微信/App内不支持直接打印，请点上方「生成纪念海报长图」长按保存！');
         return;
       }
@@ -362,11 +545,9 @@
       isArchivedView = true;
       shellRendered = false;
       archivedZine = zine;
+      stopCampfireAudio();
       clearInterval(timerInterval);
-      if (activeWs) {
-        try { activeWs.close(1000, 'archived'); } catch {}
-        activeWs = null;
-      }
+      if (activeWs) { try { activeWs.close(1000, 'archived'); } catch {} activeWs = null; }
       if (!zine) {
         document.getElementById('app').innerHTML = `<div class="card"><h2>此空间已封存消散</h2></div>`;
         return;
@@ -384,14 +565,29 @@
         return `<div class="row" style="justify-content:space-between;padding:4px 0;"><span>${esc(name)}（垫 ¥${(cents/100).toFixed(2)}）</span><b>${badge}</b></div>`;
       }).join('');
 
+      const movieCard = zine.movie?.title ? `
+        <div class="card" style="background:#141312;color:#F4EFE6;border-color:#2C2A27;">
+          <div style="font-size:11px;letter-spacing:2px;color:#F59E0B;font-weight:700;">🎬 AI DIRECTOR CUT · ${esc(zine.movie.style)}</div>
+          <div class="serif" style="font-size:24px;font-weight:700;margin:6px 0 2px;">《${esc(zine.movie.title)}》</div>
+          <div class="mono" style="font-size:11px;color:#9A958E;margin-bottom:12px;">${esc(zine.movie.enTitle || '')}</div>
+          ${(zine.movie.cast || []).map(c => `
+            <div style="padding:8px 0;border-top:1px dashed rgba(255,255,255,0.12);font-size:13px;">
+              <div><b style="color:#FCD34D;">${esc(c.name)}</b> <span style="color:#9A958E;">饰 ${esc(c.role)}</span></div>
+              <div class="serif" style="margin-top:3px;color:#EAE2D3;">“${esc(c.quote)}”</div>
+            </div>
+          `).join('')}
+        </div>
+      ` : '';
+
       const awardsHtml = (zine.awards || []).map(a => `
         <div class="moment">
-          <div class="row" style="justify-content:space-between;">
-            <b>${esc(a.badge)}</b>
-            <span class="badge">${esc(a.winner)}</span>
-          </div>
+          <div class="row" style="justify-content:space-between;"><b>${esc(a.badge)}</b><span class="badge">${esc(a.winner)}</span></div>
           <div class="muted" style="margin-top:4px;">${esc(a.reason)}</div>
         </div>
+      `).join('');
+
+      const secretsHtml = (zine.secrets || []).map(s => `
+        <div style="background:var(--bg);border-left:3px solid var(--accent);padding:10px 12px;border-radius:8px;margin-top:8px;font-size:14px;">${esc(s)}</div>
       `).join('');
 
       document.getElementById('app').innerHTML = `
@@ -400,21 +596,15 @@
           <span class="muted mono">${new Date(zine.archivedAt).toLocaleDateString()}</span>
         </div>
         <h1 class="serif">《${esc(zine.title)}》</h1>
-        <p class="sub">该 58 小时微应用已完成使命并销毁临时数据；本特刊将在云端保留 <b>30 天</b>后彻底风化清除，请及时生成长图或下载离线版保存。</p>
+        <p class="sub">该 58 小时微应用已销毁过程数据；本特刊将在云端保留 <b>30 天</b>后彻底风化，请及时保存长图或离线版。</p>
 
-        ${zine.editorial ? `
-          <div class="card ai-box">
-            <div style="font-size:12px;font-weight:700;color:var(--accent);margin-bottom:6px;">✍️ 主编卷首语</div>
-            <div class="serif" style="font-size:16px;line-height:1.75;">${esc(zine.editorial)}</div>
-          </div>
-        ` : ''}
+        ${zine.editorial ? `<div class="card ai-box"><div style="font-size:12px;font-weight:700;color:var(--accent);margin-bottom:6px;">✍️ 主编卷首语</div><div class="serif" style="font-size:16px;line-height:1.75;">${esc(zine.editorial)}</div></div>` : ''}
 
-        ${awardsHtml ? `
-          <div class="card">
-            <div style="font-weight:700;margin-bottom:4px;">🏅 本场趣味人物颁奖台</div>
-            ${awardsHtml}
-          </div>
-        ` : ''}
+        ${movieCard}
+
+        ${awardsHtml ? `<div class="card"><div style="font-weight:700;margin-bottom:4px;">🏅 本场趣味人物颁奖台</div>${awardsHtml}</div>` : ''}
+
+        ${secretsHtml ? `<div class="card"><div style="font-weight:700;">🕵️ 匿名秘密匣·终极开箱</div>${secretsHtml}</div>` : ''}
 
         <div class="card row" style="justify-content:space-around;text-align:center;">
           <div><div style="font-size:22px;font-weight:700;">${zine.stats.momentCount}</div><div class="muted">高光瞬间</div></div>
@@ -443,7 +633,7 @@
 
         <div class="card ai-box no-print">
           <div style="font-weight:700;font-size:15px;">⏳ 写一张寄给未来的时光胶囊</div>
-          <p class="muted" style="margin:4px 0 10px;">趁记忆还热，给未来的自己或朋友们封存一句话，到期由 mail.58zy.vip 准时寄出。</p>
+          <p class="muted" style="margin:4px 0 10px;">到期由 mail.58zy.vip 准时寄出。</p>
           <textarea id="capMsg" rows="2" placeholder="一年后的今天，希望你们还像那天一样开心..."></textarea>
           <div class="row" style="margin-top:8px;">
             <input id="capEmail" type="email" placeholder="收件邮箱" style="flex:2;" />
@@ -469,7 +659,7 @@
         <div class="timer-box">
           <div>
             <div style="font-size:11px;opacity:.75;display:flex;align-items:center;gap:6px;">
-              <span class="live-dot"></span> 距离自毁封存还剩
+              <span class="live-dot"></span> 倒计时 · <span id="onlineBadge">${Math.max(1, state.onlineCount || 1)} 人围坐</span>
             </div>
             <div class="timer-num" id="countdown">${formatCountdown(meta.expireAt)}</div>
           </div>
@@ -489,9 +679,10 @@
         </div>
 
         <div class="tabs">
-          <div class="tab ${currentTab==='feed'?'active':''}" data-tab="feed" onclick="switchTab('feed')">🎞️ 现场动态</div>
-          <div class="tab ${currentTab==='bill'?'active':''}" data-tab="bill" onclick="switchTab('bill')">🧾 AA 记账</div>
-          <div class="tab ${currentTab==='vote'?'active':''}" data-tab="vote" onclick="switchTab('vote')">🗳️ 实时投票</div>
+          <div class="tab ${currentTab==='feed'?'active':''}" data-tab="feed" onclick="switchTab('feed')" style="font-size:12px;">🎞️ 动态</div>
+          <div class="tab ${currentTab==='fire'?'active':''}" data-tab="fire" onclick="switchTab('fire')" style="font-size:12px;">🔥 篝火/秘密</div>
+          <div class="tab ${currentTab==='bill'?'active':''}" data-tab="bill" onclick="switchTab('bill')" style="font-size:12px;">🧾 记账</div>
+          <div class="tab ${currentTab==='vote'?'active':''}" data-tab="vote" onclick="switchTab('vote')" style="font-size:12px;">🗳️ 投票</div>
         </div>
 
         <div id="pane-feed" style="display:${currentTab==='feed'?'block':'none'};">
@@ -502,10 +693,29 @@
               <label class="btn btn-sm" style="background:#555;color:#fff;margin:0;cursor:pointer;">
                 📸 拍立得 <input type="file" accept="image/*" hidden onchange="uploadPhoto(this)" />
               </label>
-              <button class="btn btn-sm btn-ghost" id="taskBtn" onclick="drawAiTask()">🎲 AI 搞事盲盒</button>
+              <button class="btn btn-sm btn-ghost" id="taskBtn" onclick="drawAiTask()">🎲 AI 盲盒</button>
             </div>
           </div>
           <div class="card" id="feedList"></div>
+        </div>
+
+        <div id="pane-fire" style="display:${currentTab==='fire'?'block':'none'};">
+          <div class="card" style="background:#140E0B;color:#FDE68A;border-color:#451A03;text-align:center;">
+            <div style="font-size:12px;letter-spacing:1px;opacity:.85;">在线人数越多，火光越旺 ✨</div>
+            <canvas id="fireCanvas" width="320" height="160" style="width:100%;max-width:320px;border-radius:12px;margin:8px auto;display:block;"></canvas>
+            <div class="row" style="justify-content:center;gap:10px;">
+              <button class="btn btn-sm btn-accent" onclick="throwWood()">🪵 扔一根柴</button>
+              <button class="btn btn-sm" id="fireAudioBtn" style="background:rgba(255,255,255,0.14);color:#fff;" onclick="toggleCampfireAudio()">🔊 点燃篝火白噪音</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div style="font-weight:700;font-size:15px;">🕵️ 匿名真心话黑市</div>
+            <p class="muted" style="margin:4px 0 8px;">完全匿名，不存昵称。到最后阶段所有纸条会打乱顺序一起开箱！</p>
+            <textarea id="secretInput" rows="2" placeholder="写一句平时不敢当面说的小秘密或祝福..." maxlength="140"></textarea>
+            <button class="btn btn-sm btn-accent" style="margin-top:8px;" onclick="dropSecret()">🤫 偷偷塞进秘密匣</button>
+            <div id="secretsBox" style="margin-top:12px;"></div>
+          </div>
         </div>
 
         <div id="pane-bill" style="display:${currentTab==='bill'?'block':'none'};">
@@ -513,7 +723,7 @@
             <div id="billSummary"></div>
             <div class="row" style="margin-top:12px;justify-content:space-between;">
               <span class="muted">快速记一笔</span>
-              <label class="btn btn-sm btn-ghost" id="receiptBtn" style="margin:0;cursor:pointer;">
+              <label class="btn btn-sm btn-ghost" style="margin:0;cursor:pointer;">
                 📷 拍小票自动填单 <input type="file" accept="image/*" hidden onchange="scanReceipt(this)" />
               </label>
             </div>
@@ -540,7 +750,7 @@
         </div>
 
         <div class="card">
-          <div style="font-weight:600;font-size:14px;">📮 自毁前把《回忆杂志》寄给我</div>
+          <div style="font-weight:600;font-size:14px;">📮 自毁前把《回忆杂志 & 电影海报》寄给我</div>
           <div class="muted" id="subCountText" style="margin:4px 0 8px;"></div>
           <div class="row">
             <input id="subEmail" type="email" placeholder="输入邮箱地址" />
@@ -553,6 +763,8 @@
       `;
 
       shellRendered = true;
+      startFireAnimation();
+
       clearInterval(timerInterval);
       let sealCheckTicks = 0;
       timerInterval = setInterval(async () => {
@@ -564,11 +776,12 @@
 
         if (state.meta.darkroom && state.meta.revealAt > 0 && Date.now() >= state.meta.revealAt && !revealedTriggered) {
           revealedTriggered = true;
-          try {
-            state = await apiFetch('/api/state');
-            updateDynamicViews();
-            showToast('✨ 暗房开灯！全部胶片已同时显影');
-          } catch {}
+          try { state = await apiFetch('/api/state'); updateDynamicViews(); showToast('✨ 暗房开灯！全部胶片已同时显影'); } catch {}
+        }
+
+        if (!state.secretsUnlocked && state.meta.secretUnlockAt > 0 && Date.now() >= state.meta.secretUnlockAt && !secretsUnlockTriggered) {
+          secretsUnlockTriggered = true;
+          try { state = await apiFetch('/api/state'); updateDynamicViews(); showToast('🔓 匿名秘密匣已自动开箱！'); } catch {}
         }
 
         if (Date.now() >= state.meta.expireAt && sealCheckTicks < 15) {
@@ -589,18 +802,17 @@
       const hasAdmin = Boolean(getAdminToken());
       const isDarkroomLocked = Boolean(state.meta?.darkroom && state.meta.revealAt > Date.now());
 
+      const ob = document.getElementById('onlineBadge');
+      if (ob) ob.textContent = `${Math.max(1, state.onlineCount || 1)} 人围坐`;
+
       const drEl = document.getElementById('darkroomBanner');
-      if (isDarkroomLocked) {
-        drEl.innerHTML = `
-          <div class="card" style="background:#2A1212;color:#FECACA;border-color:#7F1D1D;padding:12px 14px;">
-            <div class="row" style="justify-content:space-between;">
-              <div style="font-size:13px;">🎞️ <b>暗房延迟显影中</b> · 距离揭晓还剩 <b class="mono">${formatCountdown(state.meta.revealAt)}</b></div>
-              ${hasAdmin ? `<button class="btn btn-sm" style="background:#DC2626;color:#fff;font-size:11px;padding:4px 10px;" onclick="revealNow()">🔦 开灯</button>` : ''}
-            </div>
-          </div>`;
-      } else {
-        drEl.innerHTML = '';
-      }
+      drEl.innerHTML = isDarkroomLocked ? `
+        <div class="card" style="background:#2A1212;color:#FECACA;border-color:#7F1D1D;padding:12px 14px;">
+          <div class="row" style="justify-content:space-between;">
+            <div style="font-size:13px;">🎞️ <b>暗房延迟显影中</b> · 距离揭晓还剩 <b class="mono">${formatCountdown(state.meta.revealAt)}</b></div>
+            ${hasAdmin ? `<button class="btn btn-sm" style="background:#DC2626;color:#fff;font-size:11px;padding:4px 10px;" onclick="revealNow()">🔦 开灯</button>` : ''}
+          </div>
+        </div>` : '';
 
       const feedMoments = state.moments.filter(m => m.kind !== 'expense');
       let filmIndex = feedMoments.filter(m => m.kind === 'photo').length;
@@ -614,7 +826,6 @@
         } else {
           bodyHtml = `<div>${esc(m.content)}</div>`;
         }
-
         return `
           <div class="moment">
             <div class="moment-meta">
@@ -623,9 +834,23 @@
                 ? `<button class="del-btn" onclick="deleteMoment(${m.id})">删除</button>` : ''}
             </div>
             ${bodyHtml}
-          </div>
-        `;
+          </div>`;
       }).join('') || '<p class="muted">还没有动态，发第一条吧</p>';
+
+      // 秘密匣渲染
+      const sb = document.getElementById('secretsBox');
+      if (state.secretsUnlocked) {
+        sb.innerHTML = (state.secrets || []).length
+          ? `<div style="font-weight:700;font-size:13px;color:var(--accent);margin-bottom:6px;">🔓 已打乱顺序揭晓 ${state.secrets.length} 张纸条：</div>` +
+            state.secrets.map(s => `<div style="background:var(--bg);border-left:3px solid var(--accent);padding:10px 12px;border-radius:8px;margin-top:8px;font-size:14px;">${esc(s)}</div>`).join('')
+          : `<p class="muted">箱子是空的，快塞第一张秘密进去！</p>`;
+      } else {
+        sb.innerHTML = `
+          <div class="receipt row" style="justify-content:space-between;">
+            <span>🔒 已封存 <b>${state.secretCount || 0}</b> 张匿名纸条</span>
+            ${hasAdmin ? `<button class="btn btn-sm" style="padding:4px 10px;font-size:12px;" onclick="unlockSecrets()">🔓 提前开箱</button>` : `<span class="muted">最后时刻揭晓</span>`}
+          </div>`;
+      }
 
       const expenses = state.moments.filter(m => m.kind === 'expense');
       const totalCents = expenses.reduce((s, m) => s + m.amount_cents, 0);
@@ -645,10 +870,7 @@
 
       document.getElementById('billSummary').innerHTML = `
         <div class="row" style="justify-content:space-between;">
-          <div>
-            <div class="muted">本场总消费</div>
-            <div style="font-size:26px;font-weight:700;">¥${(totalCents/100).toFixed(2)}</div>
-          </div>
+          <div><div class="muted">本场总消费</div><div style="font-size:26px;font-weight:700;">¥${(totalCents/100).toFixed(2)}</div></div>
           <div style="text-align:right;">
             <div class="muted">按 <b>${nPeople}</b> 人平摊 · 人均</div>
             <div style="font-size:20px;font-weight:700;color:var(--accent);">¥${(perCents/100).toFixed(2)}</div>
@@ -658,18 +880,13 @@
             </div>
           </div>
         </div>
-        ${payers.length ? `<div class="receipt">${aaDetail}</div>` : ''}
-      `;
+        ${payers.length ? `<div class="receipt">${aaDetail}</div>` : ''}`;
 
       document.getElementById('billList').innerHTML = expenses.map(e => `
         <div class="moment row" style="justify-content:space-between;">
           <span><b>${esc(e.author)}</b> · ${esc(e.content)}</span>
-          <span class="row">
-            <b>¥${(e.amount_cents/100).toFixed(2)}</b>
-            ${(e.author === myNick || hasAdmin) ? `<button class="del-btn" onclick="deleteMoment(${e.id})">✕</button>` : ''}
-          </span>
-        </div>
-      `).join('') || '<p class="muted">暂无账单记录</p>';
+          <span class="row"><b>¥${(e.amount_cents/100).toFixed(2)}</b>${(e.author === myNick || hasAdmin) ? `<button class="del-btn" onclick="deleteMoment(${e.id})">✕</button>` : ''}</span>
+        </div>`).join('') || '<p class="muted">暂无账单记录</p>';
 
       const v = state.vote;
       if (v) {
@@ -678,46 +895,69 @@
         const pctB = Math.round((v.count_b / totalV) * 100);
         document.getElementById('voteBox').innerHTML = `
           <h3 style="margin:0 0 10px;">🗳️ ${esc(v.topic)}</h3>
-          <div class="vote-bar" onclick="castVote('a', ${v.id})">
-            <div class="vote-fill" style="width:${pctA}%"></div>
-            <span>${esc(v.opt_a)}</span><b>${v.count_a} 票 (${pctA}%)</b>
-          </div>
-          <div class="vote-bar" onclick="castVote('b', ${v.id})">
-            <div class="vote-fill" style="width:${pctB}%"></div>
-            <span>${esc(v.opt_b)}</span><b>${v.count_b} 票 (${pctB}%)</b>
-          </div>
-        `;
+          <div class="vote-bar" onclick="castVote('a', ${v.id})"><div class="vote-fill" style="width:${pctA}%"></div><span>${esc(v.opt_a)}</span><b>${v.count_a} 票 (${pctA}%)</b></div>
+          <div class="vote-bar" onclick="castVote('b', ${v.id})"><div class="vote-fill" style="width:${pctB}%"></div><span>${esc(v.opt_b)}</span><b>${v.count_b} 票 (${pctB}%)</b></div>`;
       }
 
-      document.getElementById('subCountText').textContent =
-        `已有 ${state.subscriberCount} 位旅伴预约投递（由 mail.58zy.vip 发送）`;
+      document.getElementById('subCountText').textContent = `已有 ${state.subscriberCount} 位旅伴预约投递（由 mail.58zy.vip 发送）`;
     }
 
     function switchTab(t) {
       currentTab = t;
-      ['feed', 'bill', 'vote'].forEach(k => {
+      ['feed', 'fire', 'bill', 'vote'].forEach(k => {
         document.getElementById(`pane-${k}`).style.display = k === t ? 'block' : 'none';
       });
-      document.querySelectorAll('.tab').forEach(el => {
-        el.classList.toggle('active', el.dataset.tab === t);
-      });
+      document.querySelectorAll('.tab').forEach(el => el.classList.toggle('active', el.dataset.tab === t));
     }
 
     function adjustPeople(delta) {
       const expenses = state?.moments?.filter(m => m.kind === 'expense') || [];
-      const payerCount = new Set(expenses.map(e => e.author)).size;
-      const base = splitPeople > 0 ? splitPeople : Math.max(1, payerCount);
+      const base = splitPeople > 0 ? splitPeople : Math.max(1, new Set(expenses.map(e => e.author)).size);
       splitPeople = Math.max(1, base + delta);
       updateDynamicViews();
+    }
+
+    async function throwWood() {
+      try {
+        await apiFetch('/api/campfire/wood', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ author: getNick() })
+        });
+      } catch {}
+    }
+
+    async function dropSecret() {
+      const el = document.getElementById('secretInput');
+      const content = el.value.trim();
+      if (!content) return;
+      try {
+        state = await apiFetch('/api/secrets', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ content })
+        });
+        el.value = '';
+        updateDynamicViews();
+        showToast('🤫 秘密已匿名锁入黑市！');
+      } catch (err) { alert(err.message); }
+    }
+
+    async function unlockSecrets() {
+      const token = getAdminToken();
+      if (!token) return;
+      try {
+        state = await apiFetch('/api/secrets/unlock', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ token })
+        });
+        updateDynamicViews();
+        showToast('🔓 全体秘密纸条已打乱开箱！');
+      } catch (err) { alert(err.message); }
     }
 
     async function shareRoom() {
       const shareUrl = `${location.origin}/r/${roomSlug}`;
       if (navigator.share) {
-        try {
-          await navigator.share({ title: state.meta.title, text: '加入我们的 58 小时限定空间！', url: shareUrl });
-          return;
-        } catch {}
+        try { await navigator.share({ title: state.meta.title, text: '加入我们的 58 小时限定空间！', url: shareUrl }); return; } catch {}
       }
       await navigator.clipboard.writeText(shareUrl);
       showToast('邀请链接已复制，快发给群友吧！');
@@ -734,25 +974,19 @@
           method: 'POST', headers: {'content-type':'application/json'},
           body: JSON.stringify({ author: getNick(), kind: 'note', content })
         });
-        input.value = '';
-        updateDynamicViews();
+        input.value = ''; updateDynamicViews();
       } catch (err) { alert(err.message); }
       finally { btn.disabled = false; }
     }
 
     async function drawAiTask() {
       const btn = document.getElementById('taskBtn');
-      btn.disabled = true;
-      btn.textContent = '🎲 抽卡中...';
+      btn.disabled = true; btn.textContent = '🎲 抽卡中...';
       try {
         state = await apiFetch('/api/ai/task', { method: 'POST' });
-        updateDynamicViews();
-        showToast('🎲 新的搞事任务卡已发放！');
+        updateDynamicViews(); showToast('🎲 新的搞事任务卡已发放！');
       } catch (err) { alert(err.message); }
-      finally {
-        btn.disabled = false;
-        btn.textContent = '🎲 AI 搞事盲盒';
-      }
+      finally { btn.disabled = false; btn.textContent = '🎲 AI 盲盒'; }
     }
 
     async function uploadPhoto(input) {
@@ -794,8 +1028,7 @@
           method: 'POST', headers: {'content-type':'application/json'},
           body: JSON.stringify({ token })
         });
-        updateDynamicViews();
-        showToast('💡 暗房已开灯，全员照片已显影！');
+        updateDynamicViews(); showToast('💡 暗房已开灯，全员照片已显影！');
       } catch (err) { alert(err.message); }
     }
 
@@ -810,10 +1043,7 @@
           method: 'POST', headers: {'content-type':'application/json'},
           body: JSON.stringify({ author: getNick(), kind: 'expense', content, amountCents: Math.round(yuan * 100) })
         });
-        descEl.value = '';
-        amtEl.value = '';
-        updateDynamicViews();
-        showToast('已记入 AA 账单');
+        descEl.value = ''; amtEl.value = ''; updateDynamicViews(); showToast('已记入 AA 账单');
       } catch (err) { alert(err.message); }
     }
 
@@ -836,9 +1066,7 @@
           method: 'POST', headers: {'content-type':'application/json'},
           body: JSON.stringify({ choice })
         });
-        localStorage.setItem(key, choice);
-        updateDynamicViews();
-        showToast('投票成功！');
+        localStorage.setItem(key, choice); updateDynamicViews(); showToast('投票成功！');
       } catch (err) { alert(err.message); }
     }
 
@@ -851,9 +1079,7 @@
           method: 'POST', headers: {'content-type':'application/json'},
           body: JSON.stringify({ topic: topicEl.value, optA: aEl.value, optB: bEl.value })
         });
-        topicEl.value = ''; aEl.value = ''; bEl.value = '';
-        updateDynamicViews();
-        showToast('新投票已发起！');
+        topicEl.value = ''; aEl.value = ''; bEl.value = ''; updateDynamicViews(); showToast('新投票已发起！');
       } catch (err) { alert(err.message); }
     }
 
@@ -864,8 +1090,7 @@
           method: 'POST', headers: {'content-type':'application/json'},
           body: JSON.stringify({ email: el.value.trim() })
         });
-        el.value = '';
-        showToast('预约成功！封存时将寄送到你的邮箱');
+        el.value = ''; showToast('预约成功！封存时将寄送到你的邮箱');
       } catch (err) { alert(err.message); }
     }
 
@@ -892,18 +1117,14 @@
           method: 'POST', headers: {'content-type':'application/json'},
           body: JSON.stringify({ author: getNick(), email: emailEl.value.trim(), message: msgEl.value.trim(), days })
         });
-        msgEl.value = '';
-        showToast(`⏳ 时光胶囊已封印！将在 ${days} 天后寄往 ${emailEl.value.trim()}`);
+        msgEl.value = ''; showToast(`⏳ 时光胶囊已封印！将在 ${days} 天后寄往 ${emailEl.value.trim()}`);
       } catch (err) { alert(err.message); }
       finally { btn.disabled = false; }
     }
 
     async function boot() {
       const data = await apiFetch('/api/state');
-      if (data.status === 'archived') {
-        renderArchived(data.zine);
-        return;
-      }
+      if (data.status === 'archived') { renderArchived(data.zine); return; }
       state = data;
       renderShell();
       updateDynamicViews();
@@ -915,9 +1136,17 @@
         activeWs = ws;
         ws.onmessage = (ev) => {
           const msg = JSON.parse(ev.data);
-          if (msg.type === 'sync') {
-            state = msg.data;
-            if (shellRendered) updateDynamicViews();
+          if (msg.type === 'sync') { state = msg.data; if (shellRendered) updateDynamicViews(); }
+          if (msg.type === 'online' && state) {
+            state.onlineCount = msg.onlineCount;
+            const ob = document.getElementById('onlineBadge');
+            if (ob) ob.textContent = `${Math.max(1, msg.onlineCount)} 人围坐`;
+            if (fireGainNode) fireGainNode.gain.value = Math.min(0.32, 0.12 + msg.onlineCount * 0.04);
+          }
+          if (msg.type === 'wood') {
+            burstSparks(34);
+            playWoodCrackle(true);
+            showToast(`🪵 ${msg.author} 往篝火里扔了一根柴！`);
           }
           if (msg.type === 'archived') renderArchived(msg.zine);
         };
