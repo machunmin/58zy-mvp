@@ -44,7 +44,7 @@
     }
     .wrap { max-width: 680px; margin: 0 auto; padding: 14px 14px 104px; }
     .header {
-      display: flex; justify-content: space-between; align-items: center; gap: 10px;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
       flex-wrap: wrap; margin-bottom: 6px;
     }
     .header h1 { margin: 0; font-size: 21px; letter-spacing: -0.3px; }
@@ -140,9 +140,7 @@
       display: flex; justify-content: space-between; align-items: center; gap: 6px;
       margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--border);
     }
-    .editor-tools {
-      display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap;
-    }
+    .editor-tools { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
     .save-status { font-size: 12px; color: #16A34A; font-weight: 600; }
     .title-input {
       width: 100%; border: none; background: transparent; outline: none;
@@ -189,11 +187,12 @@
           <span class="pill" id="countText">共 0 条 · 本地实时保存</span>
         </div>
         <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
+          <a class="btn btn-ghost btn-sm" href="/my">桌面</a>
           <button class="btn btn-ghost btn-sm" id="darkBtn" onclick="toggleDark()">🌙</button>
+          <button class="btn btn-ghost btn-sm" id="inboundBtn" onclick="pullInboundNotes()">📥 邮箱便签</button>
           <button class="btn btn-ghost btn-sm" id="trashBtn" style="display:none;" onclick="openTrashModal()">🗑️ 回收站</button>
-          <button class="btn btn-ghost btn-sm" id="mailBakBtn" onclick="emailBackupNotes()">📧 邮件备份</button>
+          <button class="btn btn-ghost btn-sm" id="mailBakBtn" onclick="emailBackupNotes()">📧 备份</button>
           <button class="btn btn-ghost btn-sm" onclick="exportNotesTxt()">TXT</button>
-          <button class="btn btn-ghost btn-sm" onclick="exportBackup()">备份</button>
           <label class="btn btn-ghost btn-sm" style="margin:0;cursor:pointer;">
             恢复 <input type="file" accept=".json" hidden onchange="importBackup(this)" />
           </label>
@@ -229,7 +228,6 @@
     </div>
   </div>
 
-  <!-- 7天回收站弹窗 -->
   <div id="trashModal" class="modal-mask" onclick="if(event.target===this)closeTrashModal()">
     <div class="modal-card">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
@@ -250,6 +248,7 @@
     const TRASH_KEY = 'zy58_daily_notes_trash_v1';
     const DARK_KEY = 'zy58_notes_dark';
     const EMAIL_KEY = 'zy58_notes_email';
+    const INBOUND_BOX_KEY = 'zy58_inbound_box_key';
 
     let notes = [];
     let trash = [];
@@ -529,7 +528,6 @@
       else closeEditorToList();
     }
 
-    // 关键修复：同时监听 popstate 和 hashchange，完美兼容 iOS Safari / 安卓手势左滑返回
     const handleBackNav = () => {
       if (location.hash !== '#edit' && currentId) closeEditorToList();
     };
@@ -579,11 +577,11 @@
     async function copyNote(id) {
       const n = notes.find(x => x.id === id);
       if (!n) return;
-      await navigator.clipboard.writeText(n.autoTitle ? n.content : `${n.title}\n${n.content}`);
+      const text = n.autoTitle ? n.content : `${n.title}\n${n.content}`;
+      await navigator.clipboard.writeText(text);
       showToast('已复制内容');
     }
 
-    // 移入 7 天回收站 + 5 秒撤回提示（不弹烦人的 confirm）
     function deleteNote(id) {
       const idx = notes.findIndex(x => x.id === id);
       if (idx === -1) return;
@@ -640,6 +638,40 @@
       trash = []; persistNotes(); renderTrashModal(); renderList();
     }
 
+    // 邮箱隔空传字：手机从待提取池拉取（取走即删，零数据留存）
+    async function pullInboundNotes() {
+      const savedBox = localStorage.getItem(INBOUND_BOX_KEY) || 'note';
+      const boxKey = (prompt('输入你的接收便签暗号前缀（发往此暗号@mail.58zy.vip 的邮件均可提取）：', savedBox) || '').trim().toLowerCase();
+      if (!boxKey) return;
+      localStorage.setItem(INBOUND_BOX_KEY, boxKey);
+
+      const btn = document.getElementById('inboundBtn');
+      btn.disabled = true; btn.textContent = '收取中...';
+      try {
+        const res = await fetch('/api/notes/inbound-pull', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ boxKey })
+        });
+        const data = await res.json();
+        const pulled = data.notes || [];
+        if (!pulled.length) {
+          showToast(`「${boxKey}」暂无新邮件便签待提取`);
+          return;
+        }
+        for (const item of pulled) {
+          const id = 'n_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+          const { title, autoTitle } = resolveNoteTitle(item.title, item.content);
+          notes.unshift({ id, title, autoTitle, content: item.content, pinned: false, createdAt: item.created_at, updatedAt: Date.now() });
+        }
+        persistNotes(); renderList();
+        showToast(`🎉 成功同步 ${pulled.length} 条电脑发来的邮件便签！`);
+      } catch (err) {
+        alert('拉取失败：' + err.message);
+      } finally {
+        btn.disabled = false; btn.textContent = '📥 邮箱便签';
+      }
+    }
+
     async function emailBackupNotes() {
       if (!notes.length) return showToast('当前没有笔记可备份');
       const savedEmail = localStorage.getItem(EMAIL_KEY) || '';
@@ -659,7 +691,7 @@
       } catch (err) {
         alert(err.message);
       } finally {
-        btn.disabled = false; btn.textContent = '📧 邮件备份';
+        btn.disabled = false; btn.textContent = '📧 备份';
       }
     }
 
