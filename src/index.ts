@@ -324,13 +324,71 @@ export default {
         return env.ASSETS.fetch(request);
       }
 
-      // 日常随手记本（纯本地实时保存）
+      // 日常随手记本 + 一键邮件备份（服务器绝不留存任何笔记内容）
       if ((url.pathname === "/notes" || url.pathname === "/notes/") && request.method === "GET") {
         const res = await env.ASSETS.fetch(new URL("/notes.html", request.url));
         const headers = new Headers(res.headers);
         headers.set("content-type", "text/html; charset=utf-8");
         headers.set("cache-control", "no-store");
         return new Response(res.body, { status: res.status, headers });
+      }
+      if (url.pathname === "/api/notes/backup" && request.method === "POST") {
+        const ip = request.headers.get("cf-connecting-ip") || "local";
+        await ensureExtraTables(env.DB);
+        if (!(await checkIpRateLimit(env.DB, `notes_bak:${ip}`, 6))) {
+          return Response.json({ error: "邮件备份太频繁啦，每小时最多 6 次" }, { status: 429 });
+        }
+        const body = (await request.json().catch(() => ({}))) as {
+          email?: string;
+          notes?: Array<{ title?: string; content?: string; updatedAt?: number; pinned?: boolean }>;
+        };
+        const email = (body.email || "").trim().toLowerCase();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          return Response.json({ error: "请输入有效的收件邮箱" }, { status: 400 });
+        }
+        const list = Array.isArray(body.notes) ? body.notes.slice(0, 200) : [];
+        if (!list.length) {
+          return Response.json({ error: "当前没有可备份的笔记" }, { status: 400 });
+        }
+
+        const itemsHtml = list
+          .map((n, idx) => {
+            const title = escapeHtml(String(n.title || "无标题").slice(0, 80));
+            const content = escapeHtml(String(n.content || "").slice(0, 2000)).replace(
+              /\r?\n/g,
+              "<br/>"
+            );
+            const timeStr = n.updatedAt
+              ? new Date(n.updatedAt).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })
+              : "";
+            return `
+              <div style="background:#fff;border:1px solid #E7E5E4;border-radius:10px;padding:14px 16px;margin-bottom:12px;">
+                <div style="font-size:15px;font-weight:700;color:#1C1917;margin-bottom:4px;">
+                  ${n.pinned ? "📌 " : ""}${idx + 1}. ${title}
+                </div>
+                ${timeStr ? `<div style="font-size:11px;color:#78716C;margin-bottom:8px;">${escapeHtml(timeStr)}</div>` : ""}
+                <div style="font-size:14px;line-height:1.7;color:#44403C;">${content || "（空）"}</div>
+              </div>`;
+          })
+          .join("");
+
+        const html = `
+          <div style="font-family:-apple-system,BlinkMacSystemFont,sans-serif;max-width:600px;margin:0 auto;background:#F6F5F0;padding:24px;border-radius:14px;color:#1C1917;">
+            <div style="font-size:11px;letter-spacing:2px;color:#D97706;font-weight:700;">58ZY · DAILY NOTES BACKUP</div>
+            <h2 style="margin:6px 0 4px;">📝 随手记全量备份（共 ${list.length} 条）</h2>
+            <p style="font-size:12px;color:#78716C;margin:0 0 16px;">由 go.58zy.vip/notes 发起即时备份，服务器未留存任何笔记原文。</p>
+            ${itemsHtml}
+          </div>`;
+
+        const res = await sendResendEmail(env, {
+          to: email,
+          subject: `📝 你的「随手记」备份已送达（共 ${list.length} 条）`,
+          html,
+        });
+        if (!res.ok) {
+          return Response.json({ error: res.error || "发送失败" }, { status: 500 });
+        }
+        return Response.json({ ok: true, count: list.length });
       }
 
       // 化工安环总结工作台（纯本地隐私不落库）
