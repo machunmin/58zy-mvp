@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1" />
+  <meta name="robots" content="noindex,nofollow" />
+  <title>随手记 · 日常记事本</title>
+  <style>
+    :root {
+      --bg: #F6F5F0;
+      --card: #FFFFFF;
+      --ink: #1C1917;
+      --muted: #78716C;
+      --accent: #D97706;
+      --border: #E7E5E4;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; background: var(--bg); color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      line-height: 1.55; -webkit-font-smoothing: antialiased;
+    }
+    .wrap { max-width: 680px; margin: 0 auto; padding: 16px 14px 80px; }
+    .header {
+      display: flex; justify-content: space-between; align-items: center; gap: 10px;
+      margin-bottom: 12px;
+    }
+    .header h1 { margin: 0; font-size: 22px; letter-spacing: -0.3px; }
+    .pill { font-size: 12px; color: var(--muted); }
+    .btn {
+      border: none; border-radius: 999px; padding: 8px 14px; font-size: 13px;
+      font-weight: 600; cursor: pointer; background: var(--ink); color: #fff;
+      display: inline-flex; align-items: center; gap: 4px;
+    }
+    .btn-accent { background: var(--accent); color: #fff; }
+    .btn-ghost { background: #fff; color: var(--ink); border: 1px solid var(--border); }
+    .btn-sm { padding: 5px 10px; font-size: 12px; }
+
+    .search-bar {
+      position: relative; margin-bottom: 14px;
+    }
+    .search-bar input {
+      width: 100%; padding: 11px 36px 11px 38px; border-radius: 12px;
+      border: 1px solid var(--border); background: #fff; font-size: 15px;
+      color: var(--ink); outline: none; box-shadow: 0 2px 8px rgba(0,0,0,0.02);
+    }
+    .search-bar input:focus { border-color: var(--accent); }
+    .search-icon {
+      position: absolute; left: 12px; top: 50%; transform: translateY(-50%);
+      color: var(--muted); pointer-events: none; font-size: 15px;
+    }
+    .clear-search {
+      position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
+      background: none; border: none; color: var(--muted); font-size: 16px;
+      cursor: pointer; display: none; padding: 4px;
+    }
+
+    .note-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+      padding: 14px 16px; margin-bottom: 10px; cursor: pointer;
+      transition: transform 0.12s, box-shadow 0.12s;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.02);
+    }
+    .note-card:hover { box-shadow: 0 6px 16px rgba(0,0,0,0.05); transform: translateY(-1px); }
+    .note-card.pinned { border-color: #FCD34D; background: #FFFDF7; }
+    .note-title {
+      font-size: 16px; font-weight: 700; margin: 0 0 4px;
+      display: flex; align-items: center; gap: 6px; word-break: break-word;
+    }
+    .auto-tag {
+      font-size: 10px; font-weight: 600; color: #B45309; background: #FEF3C7;
+      padding: 1px 6px; border-radius: 4px; flex-shrink: 0;
+    }
+    .note-preview {
+      font-size: 13.5px; color: #57534E; margin: 0;
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+      overflow: hidden; word-break: break-word;
+    }
+    .note-foot {
+      margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border);
+      display: flex; justify-content: space-between; align-items: center;
+      font-size: 11.5px; color: var(--muted);
+    }
+    .note-actions { display: flex; gap: 6px; }
+    .act-btn {
+      background: none; border: none; color: var(--muted); font-size: 12px;
+      cursor: pointer; padding: 2px 6px; border-radius: 4px;
+    }
+    .act-btn:hover { background: var(--bg); color: var(--ink); }
+
+    /* 编辑界面 */
+    .editor-wrap { display: none; }
+    .editor-top {
+      display: flex; justify-content: space-between; align-items: center;
+      margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--border);
+    }
+    .save-status { font-size: 12px; color: #15803D; font-weight: 600; }
+    .title-input {
+      width: 100%; border: none; background: transparent; outline: none;
+      font-size: 21px; font-weight: 700; color: var(--ink); padding: 6px 0;
+      margin-bottom: 8px; font-family: inherit;
+    }
+    .title-input::placeholder { color: #A8A29E; font-weight: 500; font-size: 17px; }
+    .content-input {
+      width: 100%; min-height: 62dvh; border: none; background: transparent; outline: none;
+      font-size: 16px; line-height: 1.75; color: var(--ink); resize: none;
+      padding: 4px 0; font-family: inherit;
+    }
+    .content-input::placeholder { color: #A8A29E; }
+    mark { background: #FDE68A; color: #92400E; padding: 0 2px; border-radius: 3px; }
+    .empty-box { text-align: center; padding: 60px 20px; color: var(--muted); }
+    .toast {
+      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+      background: var(--ink); color: #fff; padding: 8px 16px; border-radius: 999px;
+      font-size: 13px; display: none; z-index: 99;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <!-- 列表页 -->
+    <div id="listView">
+      <div class="header">
+        <div>
+          <h1>📝 随手记</h1>
+          <span class="pill" id="countText">共 0 条记录 · 本地实时保存</span>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <button class="btn btn-ghost btn-sm" onclick="exportNotesTxt()">导出TXT</button>
+          <button class="btn btn-ghost btn-sm" onclick="exportBackup()">备份</button>
+          <label class="btn btn-ghost btn-sm" style="margin:0;cursor:pointer;">
+            恢复 <input type="file" accept=".json" hidden onchange="importBackup(this)" />
+          </label>
+          <button class="btn btn-accent" onclick="openNewNote()">+ 记一条</button>
+        </div>
+      </div>
+
+      <div class="search-bar">
+        <span class="search-icon">🔍</span>
+        <input id="searchInput" placeholder="搜索标题或正文内容..." oninput="onSearchInput(this.value)" />
+        <button class="clear-search" id="clearSearchBtn" onclick="clearSearch()">✕</button>
+      </div>
+
+      <div id="notesList"></div>
+    </div>
+
+    <!-- 编辑页（输入即自动保存，退出自动落盘） -->
+    <div id="editorView" class="editor-wrap">
+      <div class="editor-top">
+        <button class="btn btn-ghost btn-sm" onclick="exitEditor()">← 退出（自动保存）</button>
+        <span class="save-status" id="saveStatus">● 实时自动保存</span>
+        <span class="pill" id="charCount">0 字</span>
+      </div>
+
+      <input id="editTitle" class="title-input" placeholder="输入标题（留空将自动抓取正文前20字作为标题）" maxlength="80" />
+      <textarea id="editContent" class="content-input" placeholder="开始记录内容……&#10;写完直接点左上角「退出」或手机返回即可，无需手动保存。"></textarea>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const NOTES_KEY = 'zy58_daily_notes_v1';
+    let notes = [];
+    let currentId = null;
+    let searchQuery = '';
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg; el.style.display = 'block';
+      clearTimeout(el._t); el._t = setTimeout(() => { el.style.display = 'none'; }, 2200);
+    }
+
+    function loadNotes() {
+      try {
+        const raw = localStorage.getItem(NOTES_KEY);
+        notes = raw ? JSON.parse(raw) : [];
+        if (!Array.isArray(notes)) notes = [];
+      } catch { notes = []; }
+    }
+
+    function persistNotes() {
+      try {
+        localStorage.setItem(NOTES_KEY, JSON.stringify(notes));
+      } catch {
+        alert('浏览器本地存储空间已满，请先点「备份」并清理部分旧笔记！');
+      }
+    }
+
+    // 核心规则：有标题用标题，没标题自动抓取正文首行前20字
+    function resolveNoteTitle(rawTitle, content) {
+      const t = (rawTitle || '').trim();
+      if (t) return { title: t.slice(0, 60), autoTitle: false };
+      const firstLine = String(content || '')
+        .split(/\r?\n/)
+        .map(line => line.trim())
+        .find(Boolean) || '';
+      if (!firstLine) return { title: '', autoTitle: true };
+      const grabbed = firstLine.length > 20 ? firstLine.slice(0, 20) + '…' : firstLine;
+      return { title: grabbed, autoTitle: true };
+    }
+
+    function formatTime(ts) {
+      const d = new Date(ts);
+      const now = new Date();
+      const hm = d.toTimeString().slice(0, 5);
+      if (d.toDateString() === now.toDateString()) return `今天 ${hm}`;
+      return `${d.getMonth() + 1}-${d.getDate()} ${hm}`;
+    }
+
+    function highlightMatch(rawText, query) {
+      const q = (query || '').trim();
+      if (!q) return esc(rawText);
+      const lowerText = rawText.toLowerCase();
+      const lowerQ = q.toLowerCase();
+      let out = '', idx = 0;
+      while (true) {
+        const found = lowerText.indexOf(lowerQ, idx);
+        if (found === -1) { out += esc(rawText.slice(idx)); break; }
+        out += esc(rawText.slice(idx, found));
+        out += `<mark>${esc(rawText.slice(found, found + q.length))}</mark>`;
+        idx = found + q.length;
+      }
+      return out;
+    }
+
+    function renderList() {
+      const q = searchQuery.trim().toLowerCase();
+      const sorted = [...notes].sort((a, b) => {
+        if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+        return b.updatedAt - a.updatedAt;
+      });
+
+      const filtered = q
+        ? sorted.filter(n =>
+            (n.title || '').toLowerCase().includes(q) ||
+            (n.content || '').toLowerCase().includes(q)
+          )
+        : sorted;
+
+      document.getElementById('countText').textContent = q
+        ? `搜到 ${filtered.length} / ${notes.length} 条记录`
+        : `共 ${notes.length} 条记录 · 本地实时保存`;
+
+      const container = document.getElementById('notesList');
+      if (!filtered.length) {
+        container.innerHTML = notes.length
+          ? `<div class="empty-box">未找到包含「${esc(searchQuery)}」的标题或内容</div>`
+          : `<div class="empty-box"><div style="font-size:32px;margin-bottom:8px;">🗒️</div>还没有任何记录，点击右上角「+ 记一条」开始吧！<br><span style="font-size:12px;">写完直接退出即可，没填标题会自动截取内容作标题。</span></div>`;
+        return;
+      }
+
+      container.innerHTML = filtered.map(n => `
+        <div class="note-card ${n.pinned ? 'pinned' : ''}" onclick="openNote('${esc(n.id)}')">
+          <div class="note-title">
+            ${n.pinned ? '<span>📌</span>' : ''}
+            <span>${highlightMatch(n.title || '无标题笔记', searchQuery)}</span>
+            ${n.autoTitle ? '<span class="auto-tag">自动标题</span>' : ''}
+          </div>
+          <p class="note-preview">${highlightMatch(n.content || '（空内容）', searchQuery)}</p>
+          <div class="note-foot" onclick="event.stopPropagation()">
+            <span>${formatTime(n.updatedAt)}</span>
+            <div class="note-actions">
+              <button class="act-btn" onclick="togglePin('${esc(n.id)}')">${n.pinned ? '取消置顶' : '置顶'}</button>
+              <button class="act-btn" onclick="copyNote('${esc(n.id)}')">复制</button>
+              <button class="act-btn" style="color:#DC2626;" onclick="deleteNote('${esc(n.id)}')">删除</button>
+            </div>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function onSearchInput(val) {
+      searchQuery = val;
+      document.getElementById('clearSearchBtn').style.display = val ? 'block' : 'none';
+      renderList();
+    }
+
+    function clearSearch() {
+      document.getElementById('searchInput').value = '';
+      onSearchInput('');
+    }
+
+    function saveCurrentFromInputs() {
+      if (!currentId) return;
+      const rawTitle = document.getElementById('editTitle').value;
+      const content = document.getElementById('editContent').value;
+      const hasAnyText = rawTitle.trim() !== '' || content.trim() !== '';
+      const idx = notes.findIndex(n => n.id === currentId);
+
+      if (!hasAnyText) {
+        if (idx !== -1) {
+          notes.splice(idx, 1);
+          persistNotes();
+        }
+        return false;
+      }
+
+      const { title, autoTitle } = resolveNoteTitle(rawTitle, content);
+      const now = Date.now();
+      if (idx !== -1) {
+        notes[idx] = { ...notes[idx], title, autoTitle, content, updatedAt: now };
+      } else {
+        notes.unshift({ id: currentId, title, autoTitle, content, pinned: false, createdAt: now, updatedAt: now });
+      }
+      persistNotes();
+      return true;
+    }
+
+    function openEditorUi(note) {
+      currentId = note.id;
+      // 若之前是自动抓取的标题，打开编辑时标题栏保持空白方便用户随时补充自定义标题
+      document.getElementById('editTitle').value = note.autoTitle ? '' : (note.title || '');
+      document.getElementById('editContent').value = note.content || '';
+      document.getElementById('charCount').textContent = `${(note.content || '').length} 字`;
+      document.getElementById('saveStatus').textContent = '● 实时自动保存';
+      document.getElementById('listView').style.display = 'none';
+      document.getElementById('editorView').style.display = 'block';
+      if (location.hash !== '#edit') history.pushState({ view: 'edit' }, '', '#edit');
+      setTimeout(() => document.getElementById('editContent').focus(), 50);
+    }
+
+    function openNewNote() {
+      const id = 'n_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+      openEditorUi({ id, title: '', autoTitle: true, content: '' });
+    }
+
+    function openNote(id) {
+      const target = notes.find(n => n.id === id);
+      if (target) openEditorUi(target);
+    }
+
+    function closeEditorToList() {
+      if (!currentId) return;
+      const saved = saveCurrentFromInputs();
+      currentId = null;
+      document.getElementById('editorView').style.display = 'none';
+      document.getElementById('listView').style.display = 'block';
+      renderList();
+      if (saved) showToast('已自动保存至列表');
+    }
+
+    function exitEditor() {
+      if (location.hash === '#edit') {
+        history.back(); // 会触发 hashchange/popstate 回到列表
+      } else {
+        closeEditorToList();
+      }
+    }
+
+    // 监听手机物理返回键 / 浏览器后退退出编辑页
+    window.addEventListener('hashchange', () => {
+      if (location.hash !== '#edit' && currentId) closeEditorToList();
+    });
+
+    // 关闭页面或切后台前兜底落盘
+    window.addEventListener('pagehide', saveCurrentFromInputs);
+    window.addEventListener('beforeunload', saveCurrentFromInputs);
+
+    // 实时输入自动保存
+    ['editTitle', 'editContent'].forEach(id => {
+      document.getElementById(id).addEventListener('input', () => {
+        const len = document.getElementById('editContent').value.length;
+        document.getElementById('charCount').textContent = `${len} 字`;
+        document.getElementById('saveStatus').textContent = '● 正在保存...';
+        saveCurrentFromInputs();
+        clearTimeout(window._stTimer);
+        window._stTimer = setTimeout(() => {
+          document.getElementById('saveStatus').textContent = '✓ 已自动保存';
+        }, 260);
+      });
+    });
+
+    function togglePin(id) {
+      const n = notes.find(x => x.id === id);
+      if (!n) return;
+      n.pinned = !n.pinned;
+      persistNotes(); renderList();
+    }
+
+    async function copyNote(id) {
+      const n = notes.find(x => x.id === id);
+      if (!n) return;
+      const text = n.autoTitle ? n.content : `${n.title}\n${n.content}`;
+      await navigator.clipboard.writeText(text);
+      showToast('已复制内容');
+    }
+
+    function deleteNote(id) {
+      if (!confirm('确认删除这条笔记？')) return;
+      notes = notes.filter(x => x.id !== id);
+      persistNotes(); renderList();
+      showToast('已删除');
+    }
+
+    function exportNotesTxt() {
+      if (!notes.length) return showToast('暂无记录可导出');
+      const txt = notes.map(n =>
+        `【${n.title}】（${formatTime(n.updatedAt)}）\n${n.content}\n${'-'.repeat(30)}`
+      ).join('\n\n');
+      const blob = new Blob(['\uFEFF' + txt], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = `随手记导出-${new Date().toISOString().slice(0,10)}.txt`; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    }
+
+    function exportBackup() {
+      const blob = new Blob([JSON.stringify(notes, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = `随手记备份-${new Date().toISOString().slice(0,10)}.json`; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      showToast('已导出 JSON 备份');
+    }
+
+    function importBackup(input) {
+      const file = input.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const arr = JSON.parse(String(reader.result));
+          if (!Array.isArray(arr)) throw new Error();
+          const existIds = new Set(notes.map(x => x.id));
+          let added = 0;
+          for (const item of arr) {
+            if (item && item.id && !existIds.has(item.id)) {
+              notes.push(item); added++;
+            }
+          }
+          persistNotes(); renderList();
+          showToast(`成功合并恢复 ${added} 条笔记！`);
+        } catch { alert('备份文件格式不正确'); }
+      };
+      reader.readAsText(file);
+      input.value = '';
+    }
+
+    loadNotes();
+    if (location.hash === '#edit') history.replaceState(null, '', location.pathname);
+    renderList();
+  </script>
+</body>
+</html>
