@@ -885,20 +885,24 @@ function buildMajor20TableHtml() {
 function buildBeforeAfterHtml() {
   if (!beforeAfterCards.length) return '';
   const cardsHtml = beforeAfterCards.map((c, i) => `
-    <table class="ba-card" border="1" cellspacing="0" cellpadding="6" style="width:100%;border-collapse:collapse;border:1pt solid #94A3B8;margin:10pt 0;">
-      <tr><td colspan="2" bgcolor="#F1F5F9" style="text-align:left;background:#F1F5F9;font-weight:bold;">案例 ${i + 1}：${esc(c.desc || '典型隐患治理')}</td></tr>
+    <p style="text-align:left;text-indent:0;margin:10pt 0 3pt;"><b>案例 ${i + 1}：${esc(c.desc || '典型隐患治理')}</b></p>
+    <table class="ba-card" border="1" cellspacing="0" cellpadding="6" style="width:100%;border-collapse:collapse;border:1pt solid #000;margin:4pt 0;">
       <tr>
-        <td style="width:50%;text-align:center;vertical-align:top;">
-          <div style="font-size:11px;color:#B91C1C;font-weight:bold;margin-bottom:4px;">整改前 (Before)</div>
-          ${c.beforeImg ? `<img src="${c.beforeImg}" width="240" style="width:100%;max-width:240px;height:auto;display:block;margin:0 auto;" />` : '<span>未上传照片</span>'}
+        <td width="50%" style="width:50%;text-align:center;vertical-align:top;">
+          <p style="text-align:center;text-indent:0;margin:0 0 4pt;color:#B91C1C;"><b>整改前 (Before)</b></p>
+          ${c.beforeImg
+            ? `<p style="text-align:center;text-indent:0;margin:0;"><img src="${c.beforeImg}" width="220" /></p>`
+            : `<p style="text-align:center;text-indent:0;color:#64748B;">未上传照片</p>`}
         </td>
-        <td style="width:50%;text-align:center;vertical-align:top;">
-          <div style="font-size:11px;color:#15803D;font-weight:bold;margin-bottom:4px;">整改后 (After)</div>
-          ${c.afterImg ? `<img src="${c.afterImg}" width="240" style="width:100%;max-width:240px;height:auto;display:block;margin:0 auto;" />` : '<span>未上传照片</span>'}
+        <td width="50%" style="width:50%;text-align:center;vertical-align:top;">
+          <p style="text-align:center;text-indent:0;margin:0 0 4pt;color:#15803D;"><b>整改后 (After)</b></p>
+          ${c.afterImg
+            ? `<p style="text-align:center;text-indent:0;margin:0;"><img src="${c.afterImg}" width="220" /></p>`
+            : `<p style="text-align:center;text-indent:0;color:#64748B;">未上传照片</p>`}
         </td>
       </tr>
-      <tr><td colspan="2" style="text-align:left;font-size:12px;"><b>治理措施与验收：</b>${esc(c.solution || '已按标准完成整改并验收销号')}</td></tr>
     </table>
+    <p style="text-align:left;text-indent:0;margin:3pt 0 12pt;"><b>治理措施与验收：</b>${esc(c.solution || '已按标准完成整改并验收销号')}</p>
   `).join('');
   return `<h2>附录：典型隐患排查治理前后对比图集</h2>${cardsHtml}`;
 }
@@ -1132,8 +1136,8 @@ function exportWordDoc() {
   if (document.getElementById('attachCharts')?.checked && !['baobao_eval', 'budget'].includes(document.getElementById('reportType')?.value)) {
     const charts = drawMonochromeCharts();
     chartEmbedHtml = `
-      <p style="text-align:center;margin:10pt 0 4pt;"><img src="${charts.hazTrendUrl}" width="520" style="width:100%;max-width:520px;height:auto;" /></p>
-      <p style="text-align:center;margin:4pt 0 12pt;"><img src="${charts.permitBarUrl}" width="520" style="width:100%;max-width:520px;height:auto;" /></p>
+      <p style="text-align:center;text-indent:0;margin:10pt 0 4pt;"><img src="${charts.hazTrendUrl}" width="520" height="199" /></p>
+      <p style="text-align:center;text-indent:0;margin:4pt 0 12pt;"><img src="${charts.permitBarUrl}" width="520" height="199" /></p>
     `;
   }
 
@@ -1150,7 +1154,7 @@ function exportWordDoc() {
         return `<p style="text-align:left;margin:4pt 0;">&#12288;&#12288;${esc(t)}</p>`;
       }).join('');
   } else {
-    const pageBreak = '<br clear="all" style="page-break-before:always;mso-break-type:section-break;" />';
+    const pageBreak = '<p style="page-break-before:always;margin:0;font-size:1pt;line-height:1pt;">&nbsp;</p>';
     rawHtml = document.getElementById('previewBox').innerHTML
       .replace(/<mark[^>]*>([\s\S]*?)<\/mark>/g, '$1')
       .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, '<p style="text-align:center;margin:6pt 0 16pt;"><b style="font-size:18pt;">$1</b></p><p style="margin:0;">&nbsp;</p>')
@@ -1173,11 +1177,11 @@ function exportWordDoc() {
       .replace(/<table[^>]*>/gi, '<table border="1" cellspacing="0" cellpadding="5" style="border-collapse:collapse;width:100%;border:1pt solid #000;margin:10pt 0;font-size:10.5pt;">')
       .replace(/<th[^>]*>([\s\S]*?)<\/th>/gi, '<td bgcolor="#F1F5F9" style="border:1pt solid #000;background:#F1F5F9;padding:5pt 6pt;text-align:center;"><b>$1</b></td>')
       .replace(/<td([^>]*)>/gi, (_, attrs) => {
-        if (/colspan=/i.test(attrs)) return `<td${attrs} style="border:1pt solid #000;padding:5pt 6pt;text-align:left;">`;
         const alignMatch = attrs.match(/text-align\s*:\s*(left|right|center)/i);
         const ta = alignMatch ? alignMatch[1] : 'center';
-        const wMatch = attrs.match(/width\s*:\s*[^;"]+/i);
-        return `<td style="${wMatch ? wMatch[0] + ';' : ''}border:1pt solid #000;padding:5pt 6pt;text-align:${ta};">`;
+        const wAttr = /width="50%"/i.test(attrs) ? ' width="50%"' : '';
+        const wCss = attrs.match(/width\s*:\s*[^;"]+/i);
+        return `<td${wAttr} style="${wCss ? wCss[0] + ';' : ''}border:1pt solid #000;padding:5pt 6pt;text-align:${ta};vertical-align:top;">`;
       });
 
     if (chartEmbedHtml) rawHtml = rawHtml.replace('</table>', `</table>${chartEmbedHtml}`);
@@ -1195,7 +1199,6 @@ function exportWordDoc() {
         @page { size: A4; margin: 2.3cm 2.2cm; }
         body { font-family: FangSong, "Songti SC", serif; font-size: 14pt; line-height: 1.75; color:#000; }
         table { border-collapse:collapse; width:100%; margin:10pt 0; font-size:10.5pt; }
-        img { display:block; margin:auto; }
       </style>
     </head><body><p style="margin:0;font-size:2pt;line-height:2pt;">&nbsp;</p>${rawHtml}</body></html>`;
 
