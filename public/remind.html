@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1" />
+  <meta name="robots" content="noindex,nofollow" />
+  <title>证件定检到期预警台 · 58ZY</title>
+  <style>
+    :root {
+      --bg: #F8FAFC; --card: #FFFFFF; --ink: #0F172A;
+      --muted: #64748B; --accent: #EA580C; --border: #E2E8F0;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; background: var(--bg); color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      line-height: 1.5; font-size: 13.5px;
+    }
+    .wrap { max-width: 640px; margin: 0 auto; padding: 16px 14px 80px; }
+    .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+    .header h1 { margin: 0; font-size: 20px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+      padding: 16px; margin-bottom: 12px; box-shadow: 0 1px 6px rgba(0,0,0,0.02);
+    }
+    .row { display: flex; gap: 8px; align-items: center; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    label { display: block; font-size: 11.5px; color: var(--muted); margin: 6px 0 2px; }
+    input, select {
+      width: 100%; padding: 7px 9px; border: 1px solid var(--border);
+      border-radius: 6px; font-size: 13px; color: var(--ink); outline: none; background: #fff;
+    }
+    input:focus, select:focus { border-color: var(--accent); }
+    .btn {
+      border: none; border-radius: 999px; padding: 8px 14px; font-size: 13px;
+      font-weight: 600; cursor: pointer; background: var(--accent); color: #fff;
+      display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+      text-decoration: none;
+    }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-dark { background: #0F172A; }
+    .btn-ghost { background: #fff; color: var(--ink); border: 1px solid var(--border); }
+    .btn-sm { padding: 4px 10px; font-size: 12px; }
+
+    .banner {
+      background: #FFF7ED; border: 1px solid #FFEDD5; border-radius: 12px;
+      padding: 12px 14px; margin-bottom: 12px; font-size: 12px; color: #9A3412;
+    }
+    .remind-item {
+      padding: 11px 0; border-bottom: 1px dashed var(--border);
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    }
+    .remind-item:last-child { border-bottom: none; }
+    .badge-urgent { background: #FEE2E2; color: #B91C1C; font-weight: 700; padding: 2px 7px; border-radius: 4px; font-size: 11px; }
+    .badge-warn { background: #FEF3C7; color: #B45309; font-weight: 600; padding: 2px 7px; border-radius: 4px; font-size: 11px; }
+    .badge-ok { background: #DCFCE7; color: #15803D; font-weight: 600; padding: 2px 7px; border-radius: 4px; font-size: 11px; }
+    .toast {
+      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+      background: #0F172A; color: #fff; padding: 8px 16px; border-radius: 999px;
+      font-size: 13px; display: none; z-index: 99;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="header">
+      <div>
+        <h1>⏰ 到期日历预警台</h1>
+        <div style="font-size:11px;color:var(--muted);margin-top:2px;">mail.58zy.vip 每日中午自动巡检查看，到期前邮件提醒</div>
+      </div>
+      <a class="btn btn-ghost btn-sm" href="/my">← 回桌面</a>
+    </div>
+
+    <div class="banner">
+      💡 <b>自动预警机制：</b>服务器每天北京时间中午 12:00 自动巡检，在进入提前预警期（如提前 30 天）时准时给你发送提醒邮件，办理完随时在下方删除即可。
+    </div>
+
+    <!-- 我的接收邮箱绑定 -->
+    <div class="card">
+      <div style="font-weight:700;margin-bottom:6px;">📫 我的提醒接收邮箱</div>
+      <div class="row">
+        <input id="myEmail" type="email" placeholder="输入接收邮件的邮箱，如 you@example.com" />
+        <button class="btn btn-dark btn-sm" style="white-space:nowrap;" onclick="saveEmailAndRefresh()">查询预警项</button>
+      </div>
+    </div>
+
+    <!-- 新建预警 -->
+    <div class="card">
+      <div style="font-weight:700;margin-bottom:10px;">➕ 新增到期事项</div>
+      <div class="grid-2">
+        <div><label>事项名称</label><input id="rTitle" placeholder="如：张三焊工证复审" /></div>
+        <div><label>到期日期</label><input type="date" id="rDueDate" /></div>
+      </div>
+      <div class="grid-2" style="margin-top:6px;">
+        <div>
+          <label>提前预警天数</label>
+          <select id="rAdvance">
+            <option value="30">提前 30 天开始提醒（推荐）</option>
+            <option value="15">提前 15 天</option>
+            <option value="7">提前 7 天（紧急）</option>
+            <option value="60">提前 60 天（需长周期审批）</option>
+          </select>
+        </div>
+        <div><label>备忘备注（选填）</label><input id="rNote" placeholder="如：复审机构电话、档案编号" /></div>
+      </div>
+      <div class="row" style="margin-top:10px;flex-wrap:wrap;">
+        <span style="font-size:11px;color:var(--muted);">快捷填入：</span>
+        <button class="btn btn-ghost btn-sm" onclick="setQuick('特种作业证复审', 30)">焊工/电工复审</button>
+        <button class="btn btn-ghost btn-sm" onclick="setQuick('安全阀/压力容器校验', 30)">安全阀定检</button>
+        <button class="btn btn-ghost btn-sm" onclick="setQuick('车辆年检/保险到期', 15)">车险年检</button>
+      </div>
+      <button class="btn" style="width:100%;margin-top:12px;" id="saveBtn" onclick="submitReminder()">🔔 设定预警提醒</button>
+    </div>
+
+    <!-- 列表 -->
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <b>📋 正在监控的预警项</b>
+        <span id="remindCount" class="badge-ok">0 项</span>
+      </div>
+      <div id="remindList"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const EMAIL_KEY = 'zy58_remind_email';
+    let reminders = [];
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+    }
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg; el.style.display = 'block';
+      clearTimeout(el._t); el._t = setTimeout(() => { el.style.display = 'none'; }, 2400);
+    }
+
+    function setQuick(title, adv) {
+      document.getElementById('rTitle').value = title;
+      document.getElementById('rAdvance').value = String(adv);
+    }
+
+    function getTodayStr() {
+      return new Date().toISOString().slice(0, 10);
+    }
+
+    function renderList() {
+      const today = getTodayStr();
+      const listEl = document.getElementById('remindList');
+      document.getElementById('remindCount').textContent = `${reminders.length} 项`;
+
+      if (!reminders.length) {
+        listEl.innerHTML = '<div style="text-align:center;padding:24px 0;color:var(--muted);">当前没有监控中的预警项。填入邮箱并在上方新增一条吧！</div>';
+        return;
+      }
+
+      listEl.innerHTML = reminders.map(r => {
+        const diff = Math.ceil((new Date(r.due_date).getTime() - new Date(today).getTime()) / 86400000);
+        let badge = '';
+        if (diff < 0) badge = `<span class="badge-urgent">已逾期 ${Math.abs(diff)} 天</span>`;
+        else if (diff === 0) badge = `<span class="badge-urgent">今天到期！</span>`;
+        else if (diff <= r.advance_days) badge = `<span class="badge-warn">剩 ${diff} 天</span>`;
+        else badge = `<span class="badge-ok">剩 ${diff} 天</span>`;
+
+        return `
+          <div class="remind-item">
+            <div>
+              <div style="font-weight:700;font-size:14px;">${esc(r.title)} ${badge}</div>
+              <div style="font-size:11.5px;color:var(--muted);margin-top:2px;">
+                到期日：<b>${esc(r.due_date)}</b>（提前 ${r.advance_days} 天提醒）
+                ${r.note ? ` · ${esc(r.note)}` : ''}
+              </div>
+            </div>
+            <button class="btn btn-ghost btn-sm" style="color:#DC2626;" onclick="deleteReminder(${r.id})">办理完成/删除</button>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function loadReminders() {
+      const email = (document.getElementById('myEmail').value || '').trim().toLowerCase();
+      if (!email) { renderList(); return; }
+      try {
+        const res = await fetch(`/api/reminders?email=${encodeURIComponent(email)}`);
+        const data = await res.json();
+        reminders = data.reminders || [];
+        renderList();
+      } catch {
+        showToast('读取预警项失败');
+      }
+    }
+
+    function saveEmailAndRefresh() {
+      const email = (document.getElementById('myEmail').value || '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return alert('请输入有效的邮箱');
+      localStorage.setItem(EMAIL_KEY, email);
+      loadReminders();
+      showToast('已加载该邮箱名下预警项');
+    }
+
+    async function submitReminder() {
+      const email = (document.getElementById('myEmail').value || '').trim().toLowerCase();
+      const title = document.getElementById('rTitle').value.trim();
+      const dueDate = document.getElementById('rDueDate').value;
+      const advanceDays = Number(document.getElementById('rAdvance').value || 30);
+      const note = document.getElementById('rNote').value.trim();
+
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return alert('请先填写接收提醒的邮箱');
+      if (!title || !dueDate) return alert('请填写事项名称和到期日期');
+
+      localStorage.setItem(EMAIL_KEY, email);
+      const btn = document.getElementById('saveBtn');
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/reminders', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ email, title, dueDate, advanceDays, note })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || '保存失败');
+        document.getElementById('rTitle').value = '';
+        document.getElementById('rNote').value = '';
+        showToast('✅ 预警项已入库，每日中午自动巡检发信！');
+        loadReminders();
+      } catch (err) { alert(err.message); }
+      finally { btn.disabled = false; }
+    }
+
+    async function deleteReminder(id) {
+      const email = (document.getElementById('myEmail').value || '').trim().toLowerCase();
+      if (!confirm('确定将该事项标记为已办结并从监控中移除？')) return;
+      try {
+        await fetch('/api/reminders/delete', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id, email })
+        });
+        showToast('已移除该预警项');
+        loadReminders();
+      } catch (err) { alert(err.message); }
+    }
+
+    const savedEmail = localStorage.getItem(EMAIL_KEY) || '';
+    if (savedEmail) {
+      document.getElementById('myEmail').value = savedEmail;
+      loadReminders();
+    } else {
+      renderList();
+    }
+  </script>
+</body>
+</html>
