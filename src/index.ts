@@ -1,7 +1,7 @@
 import { GhostRoom, Env } from "./room";
 import { FireworkPlaza } from "./fireworks";
 import { sendResendEmail } from "./email";
-import { generateVibe, publishStoryVolume } from "./ai";
+import { generateVibe, publishStoryVolume, parseInvoiceGeneral } from "./ai";
 import { ensureWeddingTables, handleWeddingRequest } from "./wedding";
 import { handleSafetyRequest } from "./safety";
 
@@ -161,6 +161,29 @@ async function ensureExtraTables(db: D1Database) {
         created_at INTEGER NOT NULL
       )`
     ),
+    // 扩展表 1：证件/定检/到期日历预警表
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS reminders (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        due_date TEXT NOT NULL,
+        advance_days INTEGER NOT NULL DEFAULT 30,
+        email TEXT NOT NULL,
+        note TEXT DEFAULT '',
+        last_notified TEXT DEFAULT '',
+        created_at INTEGER NOT NULL
+      )`
+    ),
+    // 扩展表 2：电脑邮件隔空发给手机随手记的临时收件池（取走即删，零留存）
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS pending_notes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        box_key TEXT NOT NULL,
+        title TEXT NOT NULL,
+        content TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      )`
+    ),
   ]);
   extraTablesReady = true;
 }
@@ -195,6 +218,16 @@ interface StoryVolumeRow {
   chapter_count: number;
   chapters_json: string;
   published_at: number;
+}
+
+interface ReminderRow {
+  id: number;
+  title: string;
+  due_date: string;
+  advance_days: number;
+  email: string;
+  note: string;
+  last_notified: string;
 }
 
 async function getStoryPayload(db: D1Database) {
@@ -324,14 +357,128 @@ export default {
         return env.ASSETS.fetch(request);
       }
 
-      // 日常随手记本 + 一键邮件备份（服务器绝不留存任何笔记内容）
-      if ((url.pathname === "/notes" || url.pathname === "/notes/") && request.method === "GET") {
-        const res = await env.ASSETS.fetch(new URL("/notes.html", request.url));
+      // 辅助函数：静态 HTML UTF-8 分发
+      const serveHtmlPage = async (assetPath: string) => {
+        const res = await env.ASSETS.fetch(new URL(assetPath, request.url));
         const headers = new Headers(res.headers);
         headers.set("content-type", "text/html; charset=utf-8");
         headers.set("cache-control", "no-store");
         return new Response(res.body, { status: res.status, headers });
+      };
+
+      // 1. 私人九宫格聚合桌面 (/my 或 /app)
+      if (
+        (url.pathname === "/my" || url.pathname === "/my/" || url.pathname === "/app" || url.pathname === "/app/") &&
+        request.method === "GET"
+      ) {
+        return serveHtmlPage("/my.html");
       }
+
+      // 2. 随手拍发票/小票转报销 Excel (/bill)
+      if ((url.pathname === "/bill" || url.pathname === "/bill/") && request.method === "GET") {
+        return serveHtmlPage("/bill.html");
+      }
+      if (url.pathname === "/api/bill/ocr" && request.method === "POST") {
+        const ip = request.headers.get("cf-connecting-ip") || "local";
+        await ensureExtraTables(env.DB);
+        if (!(await checkIpRateLimit(env.DB, `bill_ocr:${ip}`, 30))) {
+          return Response.json({ error: "识别过于频繁，请稍候再试" }, { status: 429 });
+        }
+        const body = (await request.json().catch(() => ({}))) as { image?: string };
+        const img = (body.image || "").trim();
+        if (!img || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(img)) {
+          return Response.json({ error: "请上传清晰的发票或小票照片" }, { status: 400 });
+        }
+        const res = await parseInvoiceGeneral(env, img);
+        if (!res) return Response.json({ error: "未能识别到发票关键信息，请换个角度重试" }, { status: 422 });
+        return Response.json({ ok: true, invoice: res });
+      }
+
+      // 3. 证件/安全阀定检到期邮件预警台 (/remind)
+      if ((url.pathname === "/remind" || url.pathname === "/remind/") && request.method === "GET") {
+        return serveHtmlPage("/remind.html");
+      }
+      if (url.pathname === "/api/reminders" && request.method === "GET") {
+        await ensureExtraTables(env.DB);
+        const email = (url.searchParams.get("email") || "").trim().toLowerCase();
+        if (!email) return Response.json({ reminders: [] });
+        const rows = await env.DB.prepare(
+          "SELECT id, title, due_date, advance_days, email, note, last_notified FROM reminders WHERE email = ? ORDER BY due_date ASC LIMIT 80"
+        )
+          .bind(email)
+          .all<ReminderRow>();
+        return Response.json({ reminders: rows.results || [] });
+      }
+      if (url.pathname === "/api/reminders" && request.method === "POST") {
+        await ensureExtraTables(env.DB);
+        const body = (await request.json().catch(() => ({}))) as {
+          title?: string;
+          dueDate?: string;
+          advanceDays?: number;
+          email?: string;
+          note?: string;
+        };
+        const title = (body.title || "").trim().slice(0, 40);
+        const dueDate = (body.dueDate || "").trim().slice(0, 10);
+        const email = (body.email || "").trim().toLowerCase();
+        const note = (body.note || "").trim().slice(0, 80);
+        const advanceDays = Math.max(1, Math.min(180, Math.floor(body.advanceDays || 30)));
+        if (!title || !dueDate || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          return Response.json({ error: "请完整填写事项名称、到期日期与有效邮箱" }, { status: 400 });
+        }
+
+        await env.DB.prepare(
+          "INSERT INTO reminders (title, due_date, advance_days, email, note, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+        )
+          .bind(title, dueDate, advanceDays, email, note, Date.now())
+          .run();
+        return Response.json({ ok: true });
+      }
+      if (url.pathname === "/api/reminders/delete" && request.method === "POST") {
+        await ensureExtraTables(env.DB);
+        const body = (await request.json().catch(() => ({}))) as { id?: number; email?: string };
+        const id = Number(body.id);
+        const email = (body.email || "").trim().toLowerCase();
+        if (id && email) {
+          await env.DB.prepare("DELETE FROM reminders WHERE id = ? AND email = ?")
+            .bind(id, email)
+            .run();
+        }
+        return Response.json({ ok: true });
+      }
+
+      // 4. 现场作业票打卡 + 六大介质离线 MSDS 速查 (/check)
+      if ((url.pathname === "/check" || url.pathname === "/check/") && request.method === "GET") {
+        return serveHtmlPage("/check.html");
+      }
+
+      // 5. 日常随手记本 + 邮箱隔空传字拉取
+      if ((url.pathname === "/notes" || url.pathname === "/notes/") && request.method === "GET") {
+        return serveHtmlPage("/notes.html");
+      }
+      // 手机从临时池拉取电脑发来的邮件便签（拉取后立即物理删除，零数据留存）
+      if (url.pathname === "/api/notes/inbound-pull" && request.method === "POST") {
+        await ensureExtraTables(env.DB);
+        const body = (await request.json().catch(() => ({}))) as { boxKey?: string };
+        const boxKey = (body.boxKey || "note").trim().toLowerCase().slice(0, 32);
+        const rows = await env.DB.prepare(
+          "SELECT id, title, content, created_at FROM pending_notes WHERE box_key = ? ORDER BY id ASC LIMIT 20"
+        )
+          .bind(boxKey)
+          .all<{ id: number; title: string; content: string; created_at: number }>();
+
+        const pulled = rows.results || [];
+        if (pulled.length) {
+          const ids = pulled.map((p) => p.id);
+          await env.DB.prepare(
+            `DELETE FROM pending_notes WHERE id IN (${ids.map(() => "?").join(",")})`
+          )
+            .bind(...ids)
+            .run();
+        }
+        return Response.json({ notes: pulled });
+      }
+
       if (url.pathname === "/api/notes/backup" && request.method === "POST") {
         const ip = request.headers.get("cf-connecting-ip") || "local";
         await ensureExtraTables(env.DB);
@@ -347,17 +494,12 @@ export default {
           return Response.json({ error: "请输入有效的收件邮箱" }, { status: 400 });
         }
         const list = Array.isArray(body.notes) ? body.notes.slice(0, 200) : [];
-        if (!list.length) {
-          return Response.json({ error: "当前没有可备份的笔记" }, { status: 400 });
-        }
+        if (!list.length) return Response.json({ error: "当前没有可备份的笔记" }, { status: 400 });
 
         const itemsHtml = list
           .map((n, idx) => {
             const title = escapeHtml(String(n.title || "无标题").slice(0, 80));
-            const content = escapeHtml(String(n.content || "").slice(0, 2000)).replace(
-              /\r?\n/g,
-              "<br/>"
-            );
+            const content = escapeHtml(String(n.content || "").slice(0, 2000)).replace(/\r?\n/g, "<br/>");
             const timeStr = n.updatedAt
               ? new Date(n.updatedAt).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })
               : "";
@@ -385,9 +527,7 @@ export default {
           subject: `📝 你的「随手记」备份已送达（共 ${list.length} 条）`,
           html,
         });
-        if (!res.ok) {
-          return Response.json({ error: res.error || "发送失败" }, { status: 500 });
-        }
+        if (!res.ok) return Response.json({ error: res.error || "发送失败" }, { status: 500 });
         return Response.json({ ok: true, count: list.length });
       }
 
@@ -413,7 +553,7 @@ export default {
 
       // 2027 跨年实时同步电子烟花墙
       if (url.pathname === "/fireworks" && request.method === "GET") {
-        return env.ASSETS.fetch(new URL("/fireworks.html", request.url));
+        return serveHtmlPage("/fireworks.html");
       }
       if (url.pathname.startsWith("/api/fireworks/")) {
         if (url.pathname === "/api/fireworks/subscribe" && request.method === "POST") {
@@ -443,7 +583,7 @@ export default {
 
       // 回邮件接龙小说 + 满 50 章结集出版
       if (url.pathname === "/story" && request.method === "GET") {
-        return env.ASSETS.fetch(new URL("/story.html", request.url));
+        return serveHtmlPage("/story.html");
       }
       if (url.pathname === "/api/story" && request.method === "GET") {
         return Response.json(await getStoryPayload(env.DB));
@@ -465,32 +605,27 @@ export default {
         return Response.json({ ok: true, publishedVolume, ...payload });
       }
 
+      // Resend Inbound 邮件 Webhook（自动分流：转便签 VS 接龙小说）
       if (url.pathname === "/api/webhooks/resend-inbound" && request.method === "POST") {
         const rawBodyText = await request.text();
 
         if (env.RESEND_WEBHOOK_SECRET?.trim()) {
-          const valid = await verifySvixSignature(
-            request,
-            rawBodyText,
-            env.RESEND_WEBHOOK_SECRET
-          );
+          const valid = await verifySvixSignature(request, rawBodyText, env.RESEND_WEBHOOK_SECRET);
           if (!valid) {
-            console.warn("[Inbound] Svix signature verification failed");
+            console.warn("[Inbound] Svix signature failed");
             return Response.json({ error: "Invalid signature" }, { status: 401 });
           }
         }
 
         let event: {
           type?: string;
-          data?: { email_id?: string; from?: string; subject?: string };
+          data?: { email_id?: string; from?: string; to?: string[]; subject?: string };
         } | null = null;
         try {
           event = JSON.parse(rawBodyText);
         } catch {
           return Response.json({ error: "Invalid JSON" }, { status: 400 });
         }
-
-        console.log("[Inbound Event]", event?.type, event?.data?.email_id);
 
         if (event?.type === "email.received" && event.data?.email_id && env.RESEND_API_KEY) {
           try {
@@ -503,29 +638,46 @@ export default {
                 },
               }
             );
-            const rawRes = await res.text();
-            if (!res.ok) {
-              console.error("[Inbound Fetch Failed]", res.status, rawRes);
-              return Response.json({ received: true, error: `resend ${res.status}` });
-            }
-            const mail = JSON.parse(rawRes) as {
-              from?: string;
-              subject?: string;
-              text?: string | null;
-              html?: string | null;
-            };
-            const rawBody = mail.text || mail.html || mail.subject || event.data.subject || "";
-            const bodyText = cleanEmailReplyText(rawBody);
-            if (bodyText.length >= 1) {
-              const rawFrom = mail.from || event.data.from || "神秘邮差";
-              const nick =
-                rawFrom.replace(/<[^>]+>/g, "").replace(/["']/g, "").trim().slice(0, 16) ||
-                "匿名笔友";
-              const pub = await appendStoryChapterAndMaybePublish(env, nick, "email", bodyText);
-              console.log("[Inbound Saved]", nick, pub ? `Published Vol.${pub.vol}` : "appended");
+            if (res.ok) {
+              const mail = (await res.json()) as {
+                from?: string;
+                to?: string[];
+                subject?: string;
+                text?: string | null;
+                html?: string | null;
+              };
+
+              const toStr = (mail.to || event.data.to || []).join(" ").toLowerCase();
+              const subj = mail.subject || event.data.subject || "";
+              const bodyText = cleanEmailReplyText(mail.text || mail.html || subj || "");
+
+              await ensureExtraTables(env.DB);
+
+              // 智能分流 1：如果收件人包含 note 前缀，或主题含 [便签]/[note]，存入临时便签池等手机拉取
+              if (/note[a-z0-9_-]*@mail\.58zy\.vip/i.test(toStr) || /\[(?:便签|note)\]/i.test(subj)) {
+                const matchBox = toStr.match(/([a-z0-9_-]+)@mail\.58zy\.vip/i);
+                const boxKey = matchBox ? matchBox[1].toLowerCase() : "note";
+                const noteTitle = subj.replace(/\[(?:便签|note)\]/gi, "").trim().slice(0, 60) || "邮箱隔空便签";
+                if (bodyText.length >= 1) {
+                  await env.DB.prepare(
+                    "INSERT INTO pending_notes (box_key, title, content, created_at) VALUES (?, ?, ?, ?)"
+                  )
+                    .bind(boxKey, noteTitle, bodyText, Date.now())
+                    .run();
+                  console.log("[Inbound Note Saved]", boxKey, noteTitle);
+                }
+              }
+              // 智能分流 2：其余默认作为接龙小说续写
+              else if (bodyText.length >= 1) {
+                const rawFrom = mail.from || event.data.from || "神秘邮差";
+                const nick =
+                  rawFrom.replace(/<[^>]+>/g, "").replace(/["']/g, "").trim().slice(0, 16) || "匿名笔友";
+                await appendStoryChapterAndMaybePublish(env, nick, "email", bodyText);
+                console.log("[Inbound Story Saved]", nick);
+              }
             }
           } catch (err) {
-            console.error("[Inbound Webhook Error]", err);
+            console.error("[Inbound Error]", err);
           }
         }
         return Response.json({ received: true });
@@ -598,7 +750,7 @@ export default {
         }
 
         if (isRoomPage && request.method === "GET") {
-          return env.ASSETS.fetch(new URL("/room.html", request.url));
+          return serveHtmlPage("/room.html");
         }
 
         if (roomRecord.status === "archived") {
@@ -623,8 +775,9 @@ export default {
         return stub.fetch(request);
       }
 
+      // 默认首页造梦机
       if (url.pathname === "/" && request.method === "GET") {
-        return env.ASSETS.fetch(new URL("/home.html", request.url));
+        return serveHtmlPage("/home.html");
       }
 
       if (url.pathname === "/api/ai-vibe" && request.method === "POST") {
@@ -763,12 +916,14 @@ export default {
     }
   },
 
+  // 定时任务：每天 UTC 04:00 (北京时间中午 12:00) 自动巡检
   async scheduled(_controller: ScheduledController, env: IndexEnv): Promise<void> {
     await ensureExtraTables(env.DB);
     await ensureWeddingTables(env.DB);
     const now = Date.now();
 
-    const due = await env.DB.prepare(
+    // 1. 巡检时光胶囊
+    const dueCapsules = await env.DB.prepare(
       "SELECT id, room_slug, room_title, author, email, message FROM capsules WHERE sent = 0 AND send_at <= ? LIMIT 20"
     )
       .bind(now)
@@ -781,7 +936,7 @@ export default {
         message: string;
       }>();
 
-    for (const cap of due.results || []) {
+    for (const cap of dueCapsules.results || []) {
       const res = await sendResendEmail(env, {
         to: cap.email,
         subject: `⏳ 来自「${cap.room_title}」的时光胶囊准时送达`,
@@ -802,6 +957,44 @@ export default {
       }
     }
 
+    // 2. 巡检证件 / 定检 / 日历到期预警表并邮件提醒（北京时间今天）
+    const bjTodayStr = new Date(now + 8 * 3600_000).toISOString().slice(0, 10);
+    const activeReminders = await env.DB.prepare(
+      "SELECT id, title, due_date, advance_days, email, note, last_notified FROM reminders WHERE last_notified != ? LIMIT 40"
+    )
+      .bind(bjTodayStr)
+      .all<ReminderRow>();
+
+    for (const r of activeReminders.results || []) {
+      const diffDays = Math.ceil((new Date(r.due_date).getTime() - new Date(bjTodayStr).getTime()) / 86400000);
+      // 在提前天数范围内、或者当天及已过期 3 天内提醒
+      if (diffDays >= -3 && diffDays <= r.advance_days) {
+        const isExpired = diffDays < 0;
+        const isToday = diffDays === 0;
+        const timeBadge = isExpired ? `已逾期 ${Math.abs(diffDays)} 天！` : isToday ? "今天到期！" : `还剩 ${diffDays} 天到期`;
+        const res = await sendResendEmail(env, {
+          to: r.email,
+          subject: `⏰【到期提醒】你的「${r.title}」${timeBadge}`,
+          html: `
+            <div style="font-family:-apple-system,BlinkMacSystemFont,sans-serif;max-width:540px;margin:0 auto;background:#F8FAFC;padding:24px;border-radius:14px;color:#0F172A;border:1px solid #E2E8F0;">
+              <div style="font-size:11px;letter-spacing:2px;color:#EA580C;font-weight:700;">58ZY · 到期预警中枢</div>
+              <h2 style="margin:8px 0 6px;">⏰ 预警提醒：${escapeHtml(r.title)}</h2>
+              <div style="background:#fff;padding:14px 16px;border-radius:10px;margin:12px 0;border:1px solid #CBD5E1;">
+                <p style="margin:4px 0;">到期日期：<b style="color:#B91C1C;font-size:16px;">${escapeHtml(r.due_date)}</b></p>
+                <p style="margin:4px 0;">当前状态：<b>${timeBadge}</b>（设定提前 ${r.advance_days} 天提醒）</p>
+                ${r.note ? `<p style="margin:4px 0;color:#64748B;">备忘备注：${escapeHtml(r.note)}</p>` : ""}
+              </div>
+              <p style="font-size:12px;color:#94A3B8;margin:0;">由 go.58zy.vip/remind 每日自动巡检发出 · 办理完成后可在网页删除或修改</p>
+            </div>
+          `,
+        });
+        if (res.ok) {
+          await env.DB.prepare("UPDATE reminders SET last_notified = ? WHERE id = ?").bind(bjTodayStr, r.id).run();
+        }
+      }
+    }
+
+    // 3. 每日数据大扫除
     const thirtyDaysAgo = now - 30 * 86_400_000;
     const sixtyDaysAgo = now - 60 * 86_400_000;
     const sevenDaysAgoStr = new Date(now - 7 * 86_400_000).toISOString().slice(0, 10);
@@ -828,6 +1021,8 @@ export default {
       env.DB.prepare("DELETE FROM email_quota WHERE day < ?").bind(sevenDaysAgoStr),
       env.DB.prepare("DELETE FROM capsules WHERE sent = 1"),
       env.DB.prepare("DELETE FROM firework_subs WHERE created_at < ?").bind(sixtyDaysAgo),
+      // 临时便签池若超过 7 天未被手机拉取自动清理
+      env.DB.prepare("DELETE FROM pending_notes WHERE created_at < ?").bind(now - 7 * 86_400_000),
     ]);
   },
 } satisfies ExportedHandler<IndexEnv>;
