@@ -1,13 +1,6 @@
 :root {
-  --bg: #F3F5F8;
-  --card: #FFFFFF;
-  --ink: #1F2937;
-  --muted: #64748B;
-  --accent: #1D4ED8;
-  --warn: #B45309;
-  --danger: #B91C1C;
-  --ok: #15803D;
-  --border: #E2E8F0;
+  --bg: #F3F5F8; --card: #FFFFFF; --ink: #1F2937; --muted: #64748B;
+  --accent: #1D4ED8; --warn: #B45309; --danger: #B91C1C; --ok: #15803D; --border: #E2E8F0;
 }
 * { box-sizing: border-box; }
 body {
@@ -27,6 +20,52 @@ body {
 }
 .pill-ok { background: rgba(34,197,94,0.18); color: #86EFAC; border-color: rgba(134,239,172,0.4); }
 .pill-warn { background: rgba(239,68,68,0.22); color: #FCA5A5; border-color: rgba(252,165,165,0.45); }
+
+/* V4.0 中枢台顶部四视图导航 */
+.hub-nav {
+  background: #1E293B; padding: 0 18px; display: flex; gap: 4px; overflow-x: auto;
+  border-top: 1px solid rgba(255,255,255,0.08);
+}
+.hub-tab {
+  padding: 10px 16px; color: #CBD5E1; font-size: 13px; font-weight: 600;
+  cursor: pointer; border-bottom: 3px solid transparent; white-space: nowrap;
+  background: none; border-top: none; border-left: none; border-right: none;
+}
+.hub-tab:hover { color: #FFFFFF; }
+.hub-tab.active { color: #FFFFFF; border-bottom-color: #60A5FA; background: rgba(255,255,255,0.06); }
+
+.hub-wrap { max-width: 1240px; margin: 0 auto; padding: 16px; }
+.hub-card {
+  background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+  padding: 16px 18px; margin-bottom: 14px; box-shadow: 0 2px 8px rgba(15,23,42,0.03);
+}
+.hub-title {
+  font-size: 15px; font-weight: 700; margin: 0 0 10px;
+  display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.hub-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.hub-table th, .hub-table td {
+  border: 1px solid var(--border); padding: 7px 8px; text-align: center; vertical-align: middle;
+}
+.hub-table th { background: #F8FAFC; font-weight: 700; color: #334155; }
+.hub-table input, .hub-table select { padding: 5px 6px; font-size: 12.5px; }
+.table-scroll { overflow-x: auto; }
+.status-ok { color: var(--ok); font-weight: 700; }
+.status-bad { color: var(--danger); font-weight: 700; background: #FEF2F2; }
+.status-idle { color: var(--muted); }
+.redline-banner {
+  background: #FFFBEB; border: 1px solid #FDE68A; color: #92400E;
+  border-radius: 8px; padding: 9px 12px; font-size: 12px; margin-bottom: 12px;
+}
+.prog-track { width: 100%; height: 8px; background: #E2E8F0; border-radius: 999px; overflow: hidden; }
+.prog-fill { height: 100%; background: var(--ok); transition: width 0.3s; }
+.log-item {
+  border-left: 3px solid var(--accent); background: #F8FAFC; border-radius: 6px;
+  padding: 10px 12px; margin-bottom: 8px;
+}
+.log-item.abnormal { border-left-color: var(--danger); background: #FEF2F2; }
+.log-item.permit { border-left-color: var(--warn); background: #FFFBEB; }
+
 .layout {
   max-width: 1440px; margin: 0 auto; padding: 14px;
   display: grid; grid-template-columns: 460px 1fr; gap: 14px; align-items: start;
@@ -66,8 +105,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); }
 
 .dropzone {
   border: 2px dashed #93C5FD; border-radius: 8px; background: #F0F7FF;
-  padding: 14px; text-align: center; cursor: pointer; transition: background 0.2s;
-  margin-top: 6px;
+  padding: 14px; text-align: center; cursor: pointer; transition: background 0.2s; margin-top: 6px;
 }
 .dropzone:hover, .dropzone.dragover { background: #E0EFFF; border-color: #2563EB; }
 .dropzone-text { font-size: 12px; color: #1E40AF; }
@@ -80,8 +118,12 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); }
 .btn:disabled { opacity: 0.55; cursor: not-allowed; }
 .btn-dark { background: #1E293B; color: #fff; }
 .btn-warn { background: #B45309; color: #fff; }
+.btn-danger { background: var(--danger); color: #fff; }
 .btn-ghost { background: #fff; color: var(--ink); border: 1px solid var(--border); }
+.btn-sm { padding: 4px 8px; font-size: 11.5px; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; align-items: center; }
+.row { display: flex; gap: 8px; align-items: center; }
+.muted { color: var(--muted); font-size: 12px; }
 
 .radar-box {
   border-radius: 8px; padding: 9px 12px; font-size: 12px;
@@ -106,26 +148,20 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); }
   width: 100%; border-collapse: collapse; margin: 10px 0;
   font-family: "SimSun", "Songti SC", serif; font-size: 12px;
 }
-.paper th, .paper td {
-  border: 1px solid #334155; padding: 5px 6px; text-align: center;
-}
+.paper th, .paper td { border: 1px solid #334155; padding: 5px 6px; text-align: center; }
 .paper th { background: #F1F5F9; font-weight: 700; }
 .sign-block {
   margin-top: 26px; text-align: right; font-family: "FangSong", "Songti SC", serif;
   line-height: 1.9; font-size: 14px;
 }
 
-/* 整改前后卡片网格 */
 .ba-grid {
   display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
   background: #F8FAFC; padding: 10px; border-radius: 8px;
   border: 1px solid var(--border); margin-top: 8px;
 }
 .ba-box { text-align: center; }
-.ba-box img {
-  width: 100%; max-height: 140px; object-fit: cover;
-  border-radius: 5px; border: 1px solid #CBD5E1; display: block;
-}
+.ba-box img { width: 100%; max-height: 140px; object-fit: cover; border-radius: 5px; border: 1px solid #CBD5E1; display: block; }
 .ba-label { font-size: 11px; font-weight: 700; color: var(--muted); margin-bottom: 4px; }
 
 mark.ai-hit { background: #FDE68A; color: #92400E; padding: 0 2px; border-radius: 2px; }
@@ -139,12 +175,11 @@ mark.xx-hit { background: #FEE2E2; color: #B91C1C; padding: 0 3px; border-radius
   font-size: 13px; display: none; z-index: 99;
 }
 
-/* 打印与保存 PDF 全面优化：彻底禁止裁头裁尾 */
 @media print {
   @page { size: A4; margin: 18mm 16mm; }
-  .no-print { display: none !important; }
+  .no-print, .hub-nav { display: none !important; }
   body { background: #fff !important; }
-  .layout { display: block !important; padding: 0 !important; }
+  .layout, .hub-wrap { display: block !important; padding: 0 !important; }
   .right-sticky { position: static !important; top: auto !important; }
   .paper { border: none !important; padding: 0 !important; box-shadow: none !important; min-height: auto !important; }
   tr, .sign-block, .ba-card { break-inside: avoid; page-break-inside: avoid; }
