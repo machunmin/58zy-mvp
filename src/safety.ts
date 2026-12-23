@@ -1,23 +1,32 @@
 import { Env } from "./room";
 import { extractSafetyMetrics, rewriteSafetyReport } from "./ai";
 
-const aiHits = new Map<string, { count: number; resetAt: number }>();
-
-function checkMemoryRate(ip: string, maxPerHour = 25): boolean {
+// 仅存 IP 频控计数（绝不存储任何企业安全台账文本！）
+async function checkGlobalSafetyRate(
+  db: D1Database,
+  key: string,
+  maxPerHour: number
+): Promise<boolean> {
   const now = Date.now();
-  if (aiHits.size > 300) {
-    for (const [k, v] of aiHits) {
-      if (now > v.resetAt) aiHits.delete(k);
+  try {
+    const row = await db
+      .prepare("SELECT count, reset_at FROM rate_limits WHERE ip = ?")
+      .bind(key)
+      .first<{ count: number; reset_at: number }>();
+
+    if (!row || now > row.reset_at) {
+      await db
+        .prepare("INSERT OR REPLACE INTO rate_limits (ip, count, reset_at) VALUES (?, 1, ?)")
+        .bind(key, now + 3600_000)
+        .run();
+      return true;
     }
-  }
-  const cur = aiHits.get(ip);
-  if (!cur || now > cur.resetAt) {
-    aiHits.set(ip, { count: 1, resetAt: now + 3600_000 });
+    if (row.count >= maxPerHour) return false;
+    await db.prepare("UPDATE rate_limits SET count = count + 1 WHERE ip = ?").bind(key).run();
+    return true;
+  } catch {
     return true;
   }
-  if (cur.count >= maxPerHour) return false;
-  cur.count += 1;
-  return true;
 }
 
 export async function handleSafetyRequest(request: Request, env: Env): Promise<Response> {
@@ -34,13 +43,16 @@ export async function handleSafetyRequest(request: Request, env: Env): Promise<R
 
   if (path === "/api/safety/extract" && request.method === "POST") {
     const ip = request.headers.get("cf-connecting-ip") || "local";
-    if (!checkMemoryRate(`ext:${ip}`, 30)) {
-      return Response.json({ error: "提取过于频繁，请稍后再试" }, { status: 429 });
+    if (!(await checkGlobalSafetyRate(env.DB, `sf_ext:${ip}`, 25))) {
+      return Response.json({ error: "AI 提取过于频繁，请稍后再试" }, { status: 429 });
     }
     const body = (await request.json().catch(() => ({}))) as { rawText?: string };
     const rawText = String(body.rawText || "").trim();
     if (rawText.length < 6) {
       return Response.json({ error: "请先粘贴一段包含数字的台账或汇报文字" }, { status: 400 });
+    }
+    if (rawText.length > 5000) {
+      return Response.json({ error: "单次粘贴文字请控制在 5000 字以内" }, { status: 400 });
     }
     const metrics = await extractSafetyMetrics(env, rawText);
     if (!Object.keys(metrics).length) {
@@ -51,7 +63,7 @@ export async function handleSafetyRequest(request: Request, env: Env): Promise<R
 
   if (path === "/api/safety/rewrite" && request.method === "POST") {
     const ip = request.headers.get("cf-connecting-ip") || "local";
-    if (!checkMemoryRate(`rw:${ip}`, 25)) {
+    if (!(await checkGlobalSafetyRate(env.DB, `sf_rw:${ip}`, 20))) {
       return Response.json({ error: "AI 改写过于频繁，请稍后再试" }, { status: 429 });
     }
     const body = (await request.json().catch(() => ({}))) as {
@@ -69,6 +81,9 @@ export async function handleSafetyRequest(request: Request, env: Env): Promise<R
     const draftText = String(body.draftText || "").trim();
     if (draftText.length < 80) {
       return Response.json({ error: "草稿内容太短，请先填写基本数据生成总结" }, { status: 400 });
+    }
+    if (draftText.length > 8000) {
+      return Response.json({ error: "草稿篇幅过长（限 8000 字以内）" }, { status: 400 });
     }
     const text = await rewriteSafetyReport(env, mode, draftText, audience);
     if (!text) {
