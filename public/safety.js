@@ -58,11 +58,11 @@ let radarHighlight = true;
 let autoYoyMap = {};
 let beforeAfterCards = [];
 let excelStats = {
-  workshopTop: '',      // 例如：PVC一车间(412项)、热电分厂(285项)
-  typeTop: '',          // 例如：设备设施(186项)、电气接地(92项)
-  violTypeTop: '',      // 高频违章或作业类型
-  monthlyHazards: null, // 真实 12 月隐患数组
-  permitBreakdown: null // 真实作业票分类数组
+  workshopTop: '',
+  typeTop: '',
+  violTypeTop: '',
+  monthlyHazards: null,
+  permitBreakdown: null
 };
 
 function esc(s) {
@@ -124,7 +124,7 @@ function extractMonthIndex(raw) {
   return -1;
 }
 
-// 1. 本地 Excel 智能表头扫描 + Top3 统计解析 (SheetJS)
+// 1. 本地 Excel 智能表头扫描 + Top3 统计解析
 const dropzone = document.getElementById('excelDropzone');
 const fileInput = document.getElementById('excelFileInput');
 
@@ -151,14 +151,11 @@ async function handleExcelFile(file) {
     const matrix = XLSX.utils.sheet_to_json(firstSheet, { header: 1, defval: '' });
     if (!matrix.length) throw new Error('表格中未检测到数据');
 
-    // 前 10 行智能查找真正表头（跳过合并大标题和空白行）
     const headerRe = /序号|编号|隐患|整改|级别|等级|状态|情况|车间|分厂|部门|单位|区域|类型|类别|作业|动火|受限|违章|日期|时间|描述|内容|措施/;
-    let headerIdx = -1;
-    let bestScore = 0;
+    let headerIdx = -1, bestScore = 0;
     for (let i = 0; i < Math.min(10, matrix.length); i++) {
-      const row = matrix[i] || [];
       let score = 0;
-      for (const cell of row) {
+      for (const cell of (matrix[i] || [])) {
         if (headerRe.test(String(cell || ''))) score++;
       }
       if (score > bestScore) { bestScore = score; headerIdx = i; }
@@ -170,8 +167,7 @@ async function handleExcelFile(file) {
     const dataRows = matrix.slice(headerIdx + 1).filter(row => {
       const nonEmpty = row.filter(c => String(c ?? '').trim() !== '');
       if (nonEmpty.length < 2) return false;
-      const joined = nonEmpty.slice(0, 2).join('');
-      return !/^(合计|小计|总计|汇总)/.test(joined.trim());
+      return !/^(合计|小计|总计|汇总)/.test(nonEmpty.slice(0, 2).join('').trim());
     });
     if (!dataRows.length) throw new Error('表头下方没有有效数据行');
 
@@ -219,20 +215,13 @@ async function handleExcelFile(file) {
         document.getElementById('majorHazardFound').value = String(major);
         document.getElementById('majorHazardFixed').value = String(majorFixed);
       }
-
       const wsTop = topNEntries(wsFreq, 3, '项');
       const tpTop = topNEntries(typeFreq, 3, '项');
       if (wsTop) excelStats.workshopTop = wsTop;
       if (tpTop) excelStats.typeTop = tpTop;
-      if (datedCount >= Math.max(3, dataRows.length * 0.4)) {
-        excelStats.monthlyHazards = monthArr;
-      }
-
+      if (datedCount >= Math.max(3, dataRows.length * 0.4)) excelStats.monthlyHazards = monthArr;
       filled += 2;
-      let msg = `✅ 已识别第 ${headerIdx + 1} 行为表头！隐患 ${dataRows.length} 项、整改 ${fixed} 项`;
-      if (wsTop) msg += `；Top车间已写入分析`;
-      if (excelStats.monthlyHazards) msg += `；已生成真实月度折线`;
-      showToast(msg);
+      showToast(`✅ 第 ${headerIdx + 1} 行为表头！隐患 ${dataRows.length} 项、整改 ${fixed} 项`);
     } else if (/作业票|动火|受限|盲板|高处|吊装|票证|许可/i.test(headerText) || /作业/i.test(file.name)) {
       const typeCol = findCol(/作业类型|类型|类别|票种/);
       const statusCol = findCol(/状态|结果|合格|违章|检查/);
@@ -261,20 +250,16 @@ async function handleExcelFile(file) {
       document.getElementById('permitCount').value = String(total);
       document.getElementById('violationCount').value = String(viol);
       document.getElementById('permitRate').value = total > 0 ? (((total - viol) / total) * 100).toFixed(1) : '100';
-
       excelStats.permitBreakdown = Object.entries(pFreq).map(([name, count]) => ({ name, count }));
       const vt = topNEntries(rawTypeFreq, 3, '张');
       if (vt) excelStats.violTypeTop = vt;
-
       filled += 3;
-      showToast(`✅ 已识别作业票 ${total} 张、违章 ${viol} 起（图表已同步真实占比）`);
+      showToast(`✅ 已识别作业票 ${total} 张、违章 ${viol} 起（图表同步真实占比）`);
     } else {
-      showToast(`读取了 ${dataRows.length} 行（表头第 ${headerIdx + 1} 行），未匹配专有列名，请手动核对`);
+      showToast(`读取了 ${dataRows.length} 行（表头第 ${headerIdx + 1} 行），未匹配专有列名`);
     }
 
-    if (filled > 0) {
-      customMode = ''; saveDraft(); renderPreview();
-    }
+    if (filled > 0) { customMode = ''; saveDraft(); renderPreview(); }
   } catch (err) {
     alert('解析 Excel 失败：' + err.message);
   } finally {
@@ -282,7 +267,7 @@ async function handleExcelFile(file) {
   }
 }
 
-// 2. 照片自动压缩 + Before / After 对比卡管理（输出兼容 Word/WPS 的 JPEG）
+// 2. 照片压缩 + Before / After 对比卡
 function compressImageForWord(file, maxW = 640, quality = 0.68) {
   return new Promise((resolve, reject) => {
     const objUrl = URL.createObjectURL(file);
@@ -299,10 +284,7 @@ function compressImageForWord(file, maxW = 640, quality = 0.68) {
       URL.revokeObjectURL(objUrl);
       resolve(canvas.toDataURL('image/jpeg', quality));
     };
-    img.onerror = () => {
-      URL.revokeObjectURL(objUrl);
-      reject(new Error('图片读取失败'));
-    };
+    img.onerror = () => { URL.revokeObjectURL(objUrl); reject(new Error('图片读取失败')); };
     img.src = objUrl;
   });
 }
@@ -322,22 +304,18 @@ function renderBeforeAfterManager() {
         <b style="font-size:12px;">案例 #${idx + 1}</b>
         <button class="btn-ghost" style="padding:1px 6px;font-size:11px;color:var(--danger);" onclick="deleteBeforeAfterCard(${idx})">✕ 删除</button>
       </div>
-      <input value="${esc(c.desc)}" placeholder="隐患部位与描述（如：PVC聚合釜夹套排污法兰腐蚀泄漏）" oninput="beforeAfterCards[${idx}].desc=this.value;saveDraft();renderPreview();" style="margin-bottom:6px;font-size:12px;" />
-      <input value="${esc(c.solution)}" placeholder="治理措施与责任单位（如：烧碱车间大修整体更换耐腐法兰）" oninput="beforeAfterCards[${idx}].solution=this.value;saveDraft();renderPreview();" style="margin-bottom:6px;font-size:12px;" />
+      <input value="${esc(c.desc)}" placeholder="隐患部位与描述" oninput="beforeAfterCards[${idx}].desc=this.value;saveDraft();renderPreview();" style="margin-bottom:6px;font-size:12px;" />
+      <input value="${esc(c.solution)}" placeholder="治理措施与责任单位" oninput="beforeAfterCards[${idx}].solution=this.value;saveDraft();renderPreview();" style="margin-bottom:6px;font-size:12px;" />
       <div class="ba-grid">
         <div class="ba-box">
-          <div class="ba-label">🔴 整改前 (Before)</div>
-          ${c.beforeImg ? `<img src="${c.beforeImg}" style="cursor:pointer;" title="点击重传" onclick="this.nextElementSibling.click()" /><input type="file" accept="image/*" hidden onchange="uploadBaImg(this, ${idx}, 'before')" />` : `
-            <label class="btn btn-ghost" style="font-size:11px;padding:6px 0;width:100%;margin:0;cursor:pointer;">
-              📷 上传整改前图 <input type="file" accept="image/*" hidden onchange="uploadBaImg(this, ${idx}, 'before')" />
-            </label>`}
+          <div class="ba-label">🔴 整改前</div>
+          ${c.beforeImg ? `<img src="${c.beforeImg}" style="cursor:pointer;" onclick="this.nextElementSibling.click()" /><input type="file" accept="image/*" hidden onchange="uploadBaImg(this, ${idx}, 'before')" />` : `
+            <label class="btn btn-ghost" style="font-size:11px;padding:6px 0;width:100%;margin:0;cursor:pointer;">📷 上传前图 <input type="file" accept="image/*" hidden onchange="uploadBaImg(this, ${idx}, 'before')" /></label>`}
         </div>
         <div class="ba-box">
-          <div class="ba-label">🟢 整改后 (After)</div>
-          ${c.afterImg ? `<img src="${c.afterImg}" style="cursor:pointer;" title="点击重传" onclick="this.nextElementSibling.click()" /><input type="file" accept="image/*" hidden onchange="uploadBaImg(this, ${idx}, 'after')" />` : `
-            <label class="btn btn-ghost" style="font-size:11px;padding:6px 0;width:100%;margin:0;cursor:pointer;">
-              📷 上传整改后图 <input type="file" accept="image/*" hidden onchange="uploadBaImg(this, ${idx}, 'after')" />
-            </label>`}
+          <div class="ba-label">🟢 整改后</div>
+          ${c.afterImg ? `<img src="${c.afterImg}" style="cursor:pointer;" onclick="this.nextElementSibling.click()" /><input type="file" accept="image/*" hidden onchange="uploadBaImg(this, ${idx}, 'after')" />` : `
+            <label class="btn btn-ghost" style="font-size:11px;padding:6px 0;width:100%;margin:0;cursor:pointer;">📷 上传后图 <input type="file" accept="image/*" hidden onchange="uploadBaImg(this, ${idx}, 'after')" /></label>`}
         </div>
       </div>
     </div>
@@ -345,66 +323,48 @@ function renderBeforeAfterManager() {
 }
 
 function addBeforeAfterCard() {
-  if (beforeAfterCards.length >= 4) return alert('对比画册最多添加 4 组经典现场案例，保持公文精练');
+  if (beforeAfterCards.length >= 4) return alert('对比画册最多添加 4 组经典现场案例');
   beforeAfterCards.push({ desc: '', solution: '', beforeImg: '', afterImg: '' });
   renderBeforeAfterManager(); saveDraft(); renderPreview();
 }
-
 function deleteBeforeAfterCard(idx) {
   beforeAfterCards.splice(idx, 1);
   renderBeforeAfterManager(); saveDraft(); renderPreview();
 }
-
 async function uploadBaImg(input, idx, type) {
   if (!input.files?.[0]) return;
   try {
-    showToast('正在压缩照片以便快速导出 Word...');
     const url = await compressImageForWord(input.files[0], 640, 0.68);
     if (type === 'before') beforeAfterCards[idx].beforeImg = url;
     else beforeAfterCards[idx].afterImg = url;
     renderBeforeAfterManager(); saveDraft(); renderPreview();
-    const kb = Math.round((url.length * 0.75) / 1024);
-    showToast(`✅ 图片已压缩至约 ${kb}KB，导出 Word 丝滑不卡`);
-  } catch (err) {
-    alert(err.message);
-  } finally {
-    input.value = '';
-  }
+    showToast(`✅ 已压缩至约 ${Math.round((url.length * 0.75) / 1024)}KB`);
+  } catch (err) { alert(err.message); }
+  finally { input.value = ''; }
 }
 
-// 3. 2x 高清打印级单色工程图表 Canvas 绘制
+// 3. 2x 高清打印级单色工程图表
 function drawMonochromeCharts() {
   const year = val('year', '2026');
   const DPR = 2;
 
-  // 图1：月度隐患趋势折线图
   const c1 = document.getElementById('canvasHazTrend');
   const W1 = 680, H1 = 260;
   c1.width = W1 * DPR; c1.height = H1 * DPR;
   const ctx1 = c1.getContext('2d');
   ctx1.setTransform(DPR, 0, 0, DPR, 0, 0);
   ctx1.fillStyle = '#FFFFFF'; ctx1.fillRect(0, 0, W1, H1);
-  ctx1.strokeStyle = '#0F172A'; ctx1.lineWidth = 1.5;
-
   const isRealHaz = Array.isArray(excelStats.monthlyHazards) && excelStats.monthlyHazards.some(x => x > 0);
   ctx1.font = 'bold 13px "SimHei", sans-serif'; ctx1.fillStyle = '#0F172A'; ctx1.textAlign = 'left';
-  ctx1.fillText(
-    isRealHaz
-      ? `图1：${year}年度隐患排查月度趋势（项 · 台账实测）`
-      : `图1：${year}年度隐患排查月度分布（项 · 估算示意）`,
-    24, 24
-  );
+  ctx1.fillText(isRealHaz ? `图1：${year}年度隐患排查月度趋势（项 · 台账实测）` : `图1：${year}年度隐患排查月度分布（项 · 估算示意）`, 24, 24);
 
-  const totalFound = Number(document.getElementById('hazardFound')?.value) || 1200;
-  const avg = Math.round(totalFound / 12);
-  const data12 = isRealHaz
-    ? excelStats.monthlyHazards
-    : [
-        Math.round(avg * 0.9), Math.round(avg * 0.85), Math.round(avg * 1.1),
-        Math.round(avg * 1.05), Math.round(avg * 1.15), Math.round(avg * 1.45),
-        Math.round(avg * 0.95), Math.round(avg * 1.0), Math.round(avg * 1.2),
-        Math.round(avg * 1.0), Math.round(avg * 0.85), Math.round(avg * 0.8)
-      ];
+  const avg = Math.round((Number(document.getElementById('hazardFound')?.value) || 1200) / 12);
+  const data12 = isRealHaz ? excelStats.monthlyHazards : [
+    Math.round(avg * 0.9), Math.round(avg * 0.85), Math.round(avg * 1.1),
+    Math.round(avg * 1.05), Math.round(avg * 1.15), Math.round(avg * 1.45),
+    Math.round(avg * 0.95), Math.round(avg * 1.0), Math.round(avg * 1.2),
+    Math.round(avg * 1.0), Math.round(avg * 0.85), Math.round(avg * 0.8)
+  ];
   const maxD = Math.max(1, ...data12) * 1.2;
 
   ctx1.strokeStyle = '#E2E8F0'; ctx1.lineWidth = 0.8;
@@ -412,30 +372,24 @@ function drawMonochromeCharts() {
     const gy = (H1 - 40) - ((H1 - 80) * g) / 3;
     ctx1.beginPath(); ctx1.moveTo(48, gy); ctx1.lineTo(W1 - 24, gy); ctx1.stroke();
   }
-
   ctx1.strokeStyle = '#0F172A'; ctx1.lineWidth = 1.4;
   ctx1.beginPath(); ctx1.moveTo(48, 40); ctx1.lineTo(48, H1 - 36); ctx1.lineTo(W1 - 24, H1 - 36); ctx1.stroke();
   const stepX = (W1 - 88) / 11;
   ctx1.font = '10.5px sans-serif'; ctx1.fillStyle = '#475569'; ctx1.textAlign = 'center';
 
-  ctx1.beginPath();
-  ctx1.strokeStyle = '#1E293B'; ctx1.lineWidth = 2.2;
+  ctx1.beginPath(); ctx1.strokeStyle = '#1E293B'; ctx1.lineWidth = 2.2;
   data12.forEach((num, i) => {
-    const x = 58 + i * stepX;
-    const y = (H1 - 40) - (num / maxD) * (H1 - 82);
+    const x = 58 + i * stepX, y = (H1 - 40) - (num / maxD) * (H1 - 82);
     if (i === 0) ctx1.moveTo(x, y); else ctx1.lineTo(x, y);
     ctx1.fillText(`${i + 1}月`, x, H1 - 18);
   });
   ctx1.stroke();
-
   data12.forEach((num, i) => {
-    const x = 58 + i * stepX;
-    const y = (H1 - 40) - (num / maxD) * (H1 - 82);
+    const x = 58 + i * stepX, y = (H1 - 40) - (num / maxD) * (H1 - 82);
     ctx1.fillStyle = '#0F172A'; ctx1.beginPath(); ctx1.arc(x, y, 3.2, 0, Math.PI * 2); ctx1.fill();
     ctx1.fillText(String(num), x, y - 8);
   });
 
-  // 图2：特殊作业票证构成条形图
   const c2 = document.getElementById('canvasPermitBar');
   const W2 = 680, H2 = 260;
   c2.width = W2 * DPR; c2.height = H2 * DPR;
@@ -443,51 +397,37 @@ function drawMonochromeCharts() {
   ctx2.setTransform(DPR, 0, 0, DPR, 0, 0);
   ctx2.fillStyle = '#FFFFFF'; ctx2.fillRect(0, 0, W2, H2);
   ctx2.font = 'bold 13px "SimHei", sans-serif'; ctx2.fillStyle = '#0F172A'; ctx2.textAlign = 'left';
-
   const isRealPermit = Array.isArray(excelStats.permitBreakdown) && excelStats.permitBreakdown.some(x => x.count > 0);
-  ctx2.fillText(
-    isRealPermit
-      ? `图2：GB 30871 特殊作业票证分布（张 · 台账实测）`
-      : `图2：GB 30871 特殊作业票证分布（张 · 估算示意）`,
-    24, 24
-  );
+  ctx2.fillText(isRealPermit ? '图2：GB 30871 特殊作业票证分布（张 · 台账实测）' : '图2：GB 30871 特殊作业票证分布（张 · 估算示意）', 24, 24);
 
   const totalPermits = Number(document.getElementById('permitCount')?.value) || 1400;
-  const categories = isRealPermit
-    ? excelStats.permitBreakdown
-    : [
-        { name: '动火作业', count: Math.round(totalPermits * 0.58) },
-        { name: '受限空间', count: Math.round(totalPermits * 0.18) },
-        { name: '高处作业', count: Math.round(totalPermits * 0.11) },
-        { name: '盲板抽堵', count: Math.round(totalPermits * 0.07) },
-        { name: '临时用电/其他', count: Math.round(totalPermits * 0.06) }
-      ];
+  const categories = isRealPermit ? excelStats.permitBreakdown : [
+    { name: '动火作业', count: Math.round(totalPermits * 0.58) },
+    { name: '受限空间', count: Math.round(totalPermits * 0.18) },
+    { name: '高处作业', count: Math.round(totalPermits * 0.11) },
+    { name: '盲板抽堵', count: Math.round(totalPermits * 0.07) },
+    { name: '临时用电/其他', count: Math.round(totalPermits * 0.06) }
+  ];
   const catSum = Math.max(1, categories.reduce((s, c) => s + c.count, 0));
   const maxBar = Math.max(1, ...categories.map(c => c.count));
 
-  const barH = 22, startY = 48;
   categories.forEach((cat, idx) => {
-    const y = startY + idx * 38;
+    const y = 48 + idx * 38;
     const pct = ((cat.count / catSum) * 100).toFixed(1);
     const barW = Math.max(4, Math.round((W2 - 260) * (cat.count / maxBar)));
     ctx2.font = '12px "Songti SC", sans-serif'; ctx2.fillStyle = '#1E293B';
     ctx2.fillText(cat.name, 28, y + 15);
-
     ctx2.fillStyle = idx === 0 ? '#0F172A' : idx === 1 ? '#334155' : '#64748B';
-    ctx2.fillRect(130, y, barW, barH);
-    ctx2.strokeStyle = '#0F172A'; ctx2.lineWidth = 0.8; ctx2.strokeRect(130, y, barW, barH);
-
+    ctx2.fillRect(130, y, barW, 22);
+    ctx2.strokeStyle = '#0F172A'; ctx2.lineWidth = 0.8; ctx2.strokeRect(130, y, barW, 22);
     ctx2.fillStyle = '#0F172A'; ctx2.font = '11px sans-serif';
     ctx2.fillText(`${cat.count} 张 (${pct}%)`, 140 + barW, y + 15);
   });
 
-  return {
-    hazTrendUrl: c1.toDataURL('image/png'),
-    permitBarUrl: c2.toDataURL('image/png')
-  };
+  return { hazTrendUrl: c1.toDataURL('image/png'), permitBarUrl: c2.toDataURL('image/png') };
 }
 
-// 4. 报告骨架生成（三种角色分流）
+// 4. 六套法定报告生成引擎（校准 GB 45673—2025 与 T/CCASC 1005—2023）
 function renderHazardChips() {
   const box = document.getElementById('hazardChips');
   if (!box) return;
@@ -496,8 +436,7 @@ function renderHazardChips() {
   ).join('');
 }
 function toggleHazard(h) {
-  if (selectedHazards.has(h)) selectedHazards.delete(h);
-  else selectedHazards.add(h);
+  if (selectedHazards.has(h)) selectedHazards.delete(h); else selectedHazards.add(h);
   renderHazardChips(); saveDraft(); renderPreview();
 }
 
@@ -505,6 +444,7 @@ function getDraftData() {
   const obj = {
     hazards: Array.from(selectedHazards),
     customMode, customText, autoYoyMap, beforeAfterCards, excelStats,
+    hubBackup: typeof hubData !== 'undefined' ? hubData : null,
     attachMajor20: document.getElementById('attachMajor20')?.checked,
     attachCharts: document.getElementById('attachCharts')?.checked,
     attachBeforeAfter: document.getElementById('attachBeforeAfter')?.checked,
@@ -525,15 +465,9 @@ function loadDraft() {
     if (d.autoYoyMap) autoYoyMap = d.autoYoyMap;
     if (d.excelStats) excelStats = d.excelStats;
     if (Array.isArray(d.beforeAfterCards)) beforeAfterCards = d.beforeAfterCards;
-    if (typeof d.attachMajor20 === 'boolean' && document.getElementById('attachMajor20')) {
-      document.getElementById('attachMajor20').checked = d.attachMajor20;
-    }
-    if (typeof d.attachCharts === 'boolean' && document.getElementById('attachCharts')) {
-      document.getElementById('attachCharts').checked = d.attachCharts;
-    }
-    if (typeof d.attachBeforeAfter === 'boolean' && document.getElementById('attachBeforeAfter')) {
-      document.getElementById('attachBeforeAfter').checked = d.attachBeforeAfter;
-    }
+    if (typeof d.attachMajor20 === 'boolean' && document.getElementById('attachMajor20')) document.getElementById('attachMajor20').checked = d.attachMajor20;
+    if (typeof d.attachCharts === 'boolean' && document.getElementById('attachCharts')) document.getElementById('attachCharts').checked = d.attachCharts;
+    if (typeof d.attachBeforeAfter === 'boolean' && document.getElementById('attachBeforeAfter')) document.getElementById('attachBeforeAfter').checked = d.attachBeforeAfter;
     for (const id of FIELD_IDS) {
       const el = document.getElementById(id);
       if (el && typeof d[id] === 'string') el.value = d[id];
@@ -581,12 +515,12 @@ function buildReportData() {
     hazBadge.className = hazRes.err ? 'calc-error' : 'calc-badge';
   }
 
-  // 把 Excel 聚合出来的 Top3 车间/类别自动融入正文第一条问题
   const topInsightBits = [];
   if (excelStats.workshopTop) topInsightBits.push(`隐患集中车间前三为：${excelStats.workshopTop}`);
   if (excelStats.typeTop) topInsightBits.push(`高频类别前三为：${excelStats.typeTop}`);
   const topInsightStr = topInsightBits.length ? `${topInsightBits.join('；')}。` : '';
 
+  const defaultHeaders = ['指标名称', '年度目标', '实际完成', '同比'];
   const kpiRows = [
     ['生产安全事故起数', '0', val('accidents'), autoYoyMap['accidents'] || '—'],
     ['死亡 / 重伤人数', '0', `${val('deaths')} / ${val('severe')}`, '—'],
@@ -604,19 +538,166 @@ function buildReportData() {
     kpiRows.push(['环保行政处罚（起）', '0', val('envPenalty'), autoYoyMap['env'] || '—']);
   }
 
+  const baseSign = {
+    nextYear,
+    signDept: val('signDept', '安全环保部'),
+    reviewer: (document.getElementById('reviewer')?.value || '').trim(),
+    signDate: val('signDate', `${year}年12月23日`)
+  };
+
+  // === 报告 4：隐患排查治理年度分析报告 ===
+  if (rType === 'hazard_analysis') {
+    return {
+      rType,
+      title: `${company}${year}年度隐患排查治理分析报告`,
+      intro: `${year}年，依据《危险化学品企业安全生产标准化通用规范》（GB 45673—2025）与《涉氯安全风险隐患排查指南》（T/CCASC 1005—2023），公司全年开展各类检查${val('inspectCount')}次，累计查出隐患${val('hazardFound')}项、完成整改${val('hazardFixed')}项（闭环率${hazRes.text}）；其中重大隐患${val('majorHazardFound')}项、已销号${val('majorHazardFixed')}项。${topInsightStr}现就高频问题及根源剖析如下。`,
+      tableTitle: '一、年度隐患治理核心统计',
+      tableHeaders: defaultHeaders,
+      kpiRows: [
+        ['各类安全检查（次）', '—', val('inspectCount'), '—'],
+        ['排查隐患总数（项）', '—', val('hazardFound'), autoYoyMap['hazard'] || '—'],
+        ['完成整改闭环（项）', '100%', val('hazardFixed'), '—'],
+        ['隐患整改闭环率', '100%', hazRes.text, '—'],
+        ['重大隐患销号（项）', '100%清零', `${val('majorHazardFixed')}/${val('majorHazardFound')}`, '—'],
+        ['特殊作业查处违章（起）', '0', val('violationCount'), '—']
+      ],
+      sec2: {
+        h: '二、四大高频风险隐患根源剖析',
+        ps: [
+          `（一）涉氯管线、阀门与法兰泄漏类。受潮湿氯气及酸雾腐蚀影响，金属软管、万向节和垫片易老化减薄，需对照T/CCASC 1005—2023加密测厚和点检频次。`,
+          `（二）电石库及涉水区域防潮失效类。雨季与昼夜温差大时易造成库房密封条老化、通风换气不足，存在乙炔积聚风险。`,
+          `（三）特殊作业票证缺陷与现场违章类。全年办票${val('permitCount')}张，查处违章${val('violationCount')}起（合格率${fmtPct('permitRate')}）。突出表现在气体检测超时、监护人脱岗及隔离牌挂锁确认不细。${realCase ? `${realCase}` : ''}`,
+          `（四）联锁报警屏蔽与设备带病运行类。完成联锁核查${val('interlockChecks')}项，个别岗位在检修过渡期未严格执行联锁摘除审批和代用措施。`
+        ]
+      },
+      sec3: {
+        h: '三、重复隐患与管理深层原因',
+        ps: [
+          `1. ${topInsightStr}说明部分车间习惯依赖安环部门外部检查，班组自查自纠动力不足。`,
+          `2. ${realPain || '部分老旧防腐管线因停产窗口受限只能采取局部补焊/夹箍，未能彻底根除隐患。'}`,
+          `3. 隐患举一反三与追责深度不够，存在“只改这一处、不查同型号”现象。`
+        ]
+      },
+      sec4: {
+        h: `四、${nextYear}年治本攻坚靶向建议`,
+        ps: [`将上述四大高频类别列为${nextYear}年专项检查必查清单，并优先纳入下年度安全费用技改预算，做到“账、物、方案、资金、验收”五要素全闭环。`]
+      },
+      tasks2027: [
+        ['1', '涉氯管线、金属软管与吸收塔碱液专项排查', '烧碱分厂/安环部', '每月1次', '对照T/CCASC 1005逐项留痕'],
+        ['2', '特殊作业票面审核+现场突击验证双层抽查', '安环部/各分厂', '每周覆盖', '合格率≥98%'],
+        ['3', '重复出现隐患红黄牌追责与根因分析评审', '安环部/考核办', '每季度1次', '重复率同比下降30%以上']
+      ],
+      ...baseSign
+    };
+  }
+
+  // === 报告 5：重大危险源包保履职年度评估报告（直连 hubData.baobao） ===
+  if (rType === 'baobao_eval') {
+    const list = (typeof hubData !== 'undefined' && Array.isArray(hubData.baobao)) ? hubData.baobao : [];
+    const bbRows = list.length ? list.map(b => {
+      const h = b.headCount === '' ? '未录' : `${b.headCount}/2`;
+      const t = b.techCount === '' ? '未录' : `${b.techCount}/4`;
+      const o = b.opCount === '' ? '未录' : `${b.opCount}/52`;
+      const ok = Number(b.headCount) >= 2 && Number(b.techCount) >= 4 && Number(b.opCount) >= 52;
+      const status = (b.headCount === '' && b.techCount === '' && b.opCount === '')
+        ? '待核实'
+        : (ok ? '频次达标' : '存在缺口(严禁补签)');
+      return [`${b.name}（${b.level}）`, h, t, `${o}｜${status}`];
+    }) : [['（请在「四账核对 & 包保频次」录入危险源）', '—', '—', '待录入']];
+
+    return {
+      rType,
+      title: `${company}${year}年度重大危险源包保履职评估报告`,
+      intro: `${year}年，公司严格执行重大危险源安全包保责任制，围绕主要负责人（每半年≥1次）、技术负责人（每季度≥1次）、操作负责人（每周≥1次）法定最低频次开展年度核查评估。严守“记录真实、严禁补签、拒绝模板化”红线。`,
+      tableTitle: '一、各重大危险源三类责任人年度履职频次汇总（实有/应有）',
+      tableHeaders: ['重大危险源及等级', '主要负责人(≥2次)', '技术负责人(≥4次)', '操作负责人(≥52次)｜结论'],
+      kpiRows: bbRows,
+      sec2: {
+        h: '二、包保履职内容真实性与现场核查',
+        ps: [
+          `（一）排查内容针对性评估。逐源抽查书面履职记录，确认记录是否具体对应到液氯储槽液位/气化器状态、氯气与可燃有毒报警投用、SIS联锁及涉重大危险源特殊作业票证核查，杜绝“仅签名、写正常”的模板化记录。`,
+          `（二）联锁与报警监测系统运行情况。全年完成安全仪表联锁核查${val('interlockChecks')}项，确保紧急切断与泄漏吸收设施处于有效备用状态。`
+        ]
+      },
+      sec3: {
+        h: '三、评估发现的问题与红线提示',
+        ps: [
+          `1. 如上表存在频次缺口项，严禁事后补签或伪造记录，安环部已书面下发催办与考核提示，并纳入年底责任制扣分。`,
+          `2. 个别操作负责人周排查记录描述偏笼统，需细化到具体点位参数与异常处置。`
+        ]
+      },
+      sec4: {
+        h: `四、${nextYear}年包保履职质量提升要求`,
+        ps: [`将三类包保履职与月度绩效强挂钩，实行“每周提醒、每月通报、季度点评”，确保记录真实连续、可追溯倒查。`]
+      },
+      tasks2027: [
+        ['1', '重大危险源包保公示牌信息更新与承诺书重签', '安环部/各分厂', '2027年1月前', '人员变更24h内更新'],
+        ['2', '操作负责人周排查记录真实性抽检（防模板化）', '安环部', '每月抽查', '覆盖率100%，零补签']
+      ],
+      ...baseSign
+    };
+  }
+
+  // === 报告 6：安全费用年度核算与明年预算建议（直连 hubData.fees） ===
+  if (rType === 'budget') {
+    const fees = (typeof hubData !== 'undefined' && Array.isArray(hubData.fees)) ? hubData.fees : [];
+    let sSum = 0, nSum = 0;
+    const feeRows = fees.map(f => {
+      const sp = Number(f.spent) || 0;
+      const nb = Number(f.nextBudget) || 0;
+      sSum += sp; nSum += nb;
+      return [f.name, sp ? sp.toFixed(2) : '—', nb ? nb.toFixed(2) : '—', sp && nb ? `${(((nb - sp) / sp) * 100).toFixed(1)}%` : '—'];
+    });
+    feeRows.push(['合 计（万元）', sSum ? sSum.toFixed(2) : val('investWan'), nSum ? nSum.toFixed(2) : 'XX', yoyInvest || '—']);
+
+    return {
+      rType,
+      title: `${company}${year}年度安全费用核算与${nextYear}年预算建议`,
+      intro: `依据《企业安全生产费用提取和使用管理办法》（财资〔2022〕136号），公司${year}年足额提取安全生产费用（提取率${fmtPct('feeExtractRate', '100')}），年度目标投入${val('investTarget')}万元，实际投入${sSum ? sSum.toFixed(2) : val('investWan')}万元，科目归集与财务台账核对一致。`,
+      tableTitle: '一、年度安全费用 7 大科目执行与下年度预算对照（万元）',
+      tableHeaders: ['费用科目（财资〔2022〕136号）', `${year}年实际`, `${nextYear}年建议预算`, '变动幅度'],
+      kpiRows: feeRows,
+      sec2: {
+        h: '二、本年度重点投入项目成效',
+        ps: [
+          `全年完成报警联锁改造、人员定位、老旧管线更换等技改项目${val('techProjects')}项，补充应急与个体防护物资${val('ppeItems')}项，组织安全培训${val('trainPeople')}人次、职业体检${val('healthChecks')}人。`
+        ]
+      },
+      sec3: {
+        h: '三、当前缺口与预算编制依据',
+        ps: [
+          `1. ${realPain || '部分老旧防腐管线、气体检测探头及联锁阀门需安排专项更新资金，防止带病运行。'}`,
+          `2. 结合今年暴露的隐患分布与承包商管理压力，需在应急实操物资、无脚本演练与双控平台维护上保持稳定投入。`
+        ]
+      },
+      sec4: {
+        h: `四、${nextYear}年资金管控要求`,
+        ps: [`坚持“专户核算、按季盘点、账实相符”，每季度与财务部门对账一次，确保安全投入不挤占、不挪用。`]
+      },
+      tasks2027: [
+        ['1', '与财务部门季度核对安全费用提取与科目归集', '安环部/财务部', '每季度末', '账账一致、凭证齐全'],
+        ['2', '优先保障老旧装置防腐更新与SIS联锁维护预算', '设备部/财务部', '结合春/秋检', '关键项目100%落地']
+      ],
+      ...baseSign
+    };
+  }
+
+  // === 报告 2：安全总监年度履职报告 ===
   if (rType === 'director') {
     return {
       rType,
       title: `${company}安全总监${year}年度安全生产履职述职报告`,
-      intro: `${year}年，作为${company}安全总监，本人依照《安全生产法》及危险化学品企业安全总监法定职责，围绕${hText}运行安全，把牢技术关口，推行安全一票否决。全年实现生产安全事故${val('accidents')}起（死亡${val('deaths')}人、重伤${val('severe')}人、轻伤${val('minor')}人），未发生火灾爆炸与较大泄漏事件。现将本人年度履职情况报告如下。`,
+      intro: `${year}年，作为${company}安全总监，本人依照《安全生产法》及危险化学品企业安全总监法定职责，对标GB 45673—2025围绕${hText}运行安全，把牢技术关口，推行安全一票否决。全年发生生产安全事故${val('accidents')}起（死亡${val('deaths')}人、重伤${val('severe')}人、轻伤${val('minor')}人），未发生火灾爆炸与较大泄漏事件。现将履职情况报告如下。`,
+      tableTitle: '一、年度履职核心指标完成情况',
+      tableHeaders: defaultHeaders,
       kpiRows,
       sec2: {
         h: '二、重点履职事项与把关成效',
         ps: [
-          `（一）抓实责任考核与否决把关。主持制定全员责任制${val('respItems')}项，组织考核${val('respChecks')}次，严格兑现考核罚款${val('fineWan')}万元，一票否决不符合项${val('majorIssues')}起；向安委会专题汇报履职情况${val('committeeMtgs')}次。`,
-          `（二）管牢重大危险源包保与安全联锁。督促三类包保责任人履职（履职率${fmtPct('baobaoRate', '100')}），重点盯防：${buildProcessDetail()}。完成联锁核查${val('interlockChecks')}项，未擅自变更工艺参数。`,
-          `（三）严格特殊作业叫停与外委清退。按GB 30871审查作业票${val('permitCount')}张，查处违章${val('violationCount')}起。${realCase ? `${realCase}` : ''}对管理混乱外委队伍坚决叫停并清退${val('contractorRemoved')}家。`,
-          `（四）推进治本攻坚与安全投入审核。把关安全费用提取使用审核，确保实际投入${val('investWan')}万元用于技改、联锁和老旧设备更新；督办隐患整改${val('hazardFixed')}项，重大隐患${val('majorHazardFixed')}项全部销号。`
+          `（一）抓实责任考核与否决把关。组织修订全员责任制${val('respItems')}项，考核${val('respChecks')}次，兑现罚款${val('fineWan')}万元，一票否决不符合项${val('majorIssues')}起；向安委会汇报${val('committeeMtgs')}次。`,
+          `（二）管牢重大危险源包保与安全联锁。督促三类包保责任人履职（履职率${fmtPct('baobaoRate', '100')}），重点盯防：${buildProcessDetail()}。完成联锁核查${val('interlockChecks')}项。`,
+          `（三）严格特殊作业叫停与外委清退。按GB 30871审查作业票${val('permitCount')}张，查处违章${val('violationCount')}起。${realCase ? `${realCase}` : ''}清退不合格承包商${val('contractorRemoved')}家。`,
+          `（四）推进治本攻坚与安全费用审核。把关安全费用实际投入${val('investWan')}万元；督办隐患整改${val('hazardFixed')}项，重大隐患${val('majorHazardFixed')}项全部销号。`
         ]
       },
       sec3: {
@@ -624,7 +705,7 @@ function buildReportData() {
         ps: [
           `1. ${topInsightStr}车间技术员对GB 30871细则掌握不够深，个别盲板抽堵和动火交底不够透彻。`,
           `2. 承包商人员流动性大，连续检维修疲劳期仍有违规作业苗头。`,
-          `3. ${realPain || `老旧装置管线局部减薄监测需常态化推进，仍有防腐薄弱点待春检更换。`}`
+          `3. ${realPain || '老旧装置管线局部减薄监测需常态化推进，仍有防腐薄弱点待春检更换。'}`
         ]
       },
       sec4: {
@@ -632,37 +713,39 @@ function buildReportData() {
         ps: [`本人承诺：${nextYear}年紧守“杜绝违章、管严外委、消除重大隐患”底线，坚持一线带班查夜，依法行使安全生产一票否决权。`]
       },
       tasks2027: [
-        ['1', '深入一线带班开展特殊作业不预先告知突击抽查', '安全总监/安环部', '每月至少4次', '从严查处违章叫停整改'],
-        ['2', '重大危险源关键联锁及紧急切断设施有效性评估', '安全总监/设备部', '2027年Q1前', '关键联锁投用率100%'],
-        ['3', '承包商全生命周期记分清退制度刚性执行', '安全总监/工程部', '全年常态化', '屡犯队伍100%清退出厂']
+        ['1', '深入一线带班开展特殊作业突击抽查', '安全总监/安环部', '每月≥4次', '违章当场叫停整改'],
+        ['2', '重大危险源关键联锁及紧急切断设施评估', '安全总监/设备部', '2027年Q1前', '关键联锁投用率100%'],
+        ['3', '承包商全生命周期记分清退制度刚性执行', '安全总监/工程部', '全年常态化', '屡犯队伍100%清退']
       ],
-      nextYear,
+      ...baseSign,
       signDept: '述职人：安全总监',
-      reviewer: '',
-      signDate: val('signDate', `${year}年12月23日`)
+      reviewer: ''
     };
   }
 
+  // === 报告 3：主要负责人履职报告 ===
   if (rType === 'first_resp') {
     return {
       rType,
       title: `${company}主要负责人${year}年度安全生产履职报告`,
-      intro: `${year}年，作为${company}安全生产第一责任人，本人严格恪守《安全生产法》法定职责，带头带班检查，足额保证安全投入，推动治本攻坚三年行动收官。全年实现生产安全事故${val('accidents')}起，安全平稳度过重要节假日和大修期。现将履职情况报告如下。`,
+      intro: `${year}年，作为${company}安全生产第一责任人，本人严格恪守《安全生产法》法定职责，带头带班检查，足额保证安全投入，推动治本攻坚三年行动收官。全年发生生产安全事故${val('accidents')}起。现将履职情况报告如下。`,
+      tableTitle: '一、年度主要指标完成情况',
+      tableHeaders: defaultHeaders,
       kpiRows,
       sec2: {
         h: '二、主要负责人履职具体情况',
         ps: [
-          `（一）带头落实全员责任制。与各分厂签订责任书${val('respSigned')}份，主持安委会${val('committeeMtgs')}次，现场督办重大问题${val('majorIssues')}项，兑现考核罚款${val('fineWan')}万元。`,
-          `（二）足额保障安全资金投入。按财资〔2022〕136号标准提取安全费用，审批投入${val('investWan')}万元，推进老旧设备更新和自动化改造${val('techProjects')}项。`,
-          `（三）带队检查并销号重大隐患。带队综合检查${val('inspectCount')}次，督促整改一般隐患${val('hazardFixed')}项，重大隐患${val('majorHazardFixed')}项全部挂牌销号。`,
-          `（四）盯牢重点风险与应急准备。担任重大危险源主要负责人包保人，定期听取${hText}运行汇报，组织综合演练${val('drillCount')}次，补充物资${val('ppeItems')}项。`
+          `（一）带头落实全员责任制。签订责任书${val('respSigned')}份，主持安委会${val('committeeMtgs')}次，督办重大问题${val('majorIssues')}项，兑现考核罚款${val('fineWan')}万元。`,
+          `（二）足额保障安全资金投入。按财资〔2022〕136号标准提取安全费用，审批投入${val('investWan')}万元，推进技改项目${val('techProjects')}项。`,
+          `（三）带队检查并销号重大隐患。带队检查${val('inspectCount')}次，督促整改隐患${val('hazardFixed')}项，重大隐患${val('majorHazardFixed')}项全部挂牌销号。`,
+          `（四）盯牢重点风险与应急准备。担任重大危险源主要负责人包保人，组织演练${val('drillCount')}次，补充物资${val('ppeItems')}项。`
         ]
       },
       sec3: {
         h: '三、查摆出的主要短板',
         ps: [
           `1. ${topInsightStr}对基层班组的安全穿透力还需加强，一线主动避险意识仍有差距。`,
-          `2. 设备预防性维护资金结构需继续优化，${realPain || `老旧管线测厚检测需安排专项预算支持。`}`
+          `2. 设备预防性维护资金结构需继续优化，${realPain || '老旧管线测厚检测需安排专项预算支持。'}`
         ]
       },
       sec4: {
@@ -670,27 +753,26 @@ function buildReportData() {
         ps: [`本人郑重承诺：始终将职工生命安全放在首位，亲自主抓安全投入和重大风险防范，绝不以牺牲安全为代价换取产量和效益。`]
       },
       tasks2027: [
-        ['1', '每季度主持召开安委会专题研究攻坚难题', '主要负责人', '每季度末', '形成决议并100%督办'],
-        ['2', '深入重大危险源车间带队大检查', '主要负责人', '每月≥1次', '现场解决安全实际困难'],
-        ['3', `确保${nextYear}年安全生产费用足额提取使用`, '主要负责人/财务', '全年按进度', '技改与劳保投入无缺口']
+        ['1', '每季度主持召开安委会专题研究攻坚难题', '主要负责人', '每季度末', '决议100%督办'],
+        ['2', '深入重大危险源车间带队大检查', '主要负责人', '每月≥1次', '现场解决实际困难'],
+        ['3', `确保${nextYear}年安全费用足额提取使用`, '主要负责人/财务', '全年按进度', '技改与劳保无缺口']
       ],
-      nextYear,
+      ...baseSign,
       signDept: '报告人：企业法定代表人/主要负责人',
-      reviewer: '',
-      signDate: val('signDate', `${year}年12月23日`)
+      reviewer: ''
     };
   }
 
+  // === 报告 1（默认）：企业安全环保综合大总结 ===
   const mainPs = [
     `（一）压实责任与奖惩兑现。${alias ? `围绕${alias}等单元，` : ''}修订全员安全责任制${val('respItems')}项，签订责任书${val('respSigned')}份，组织考核${val('respChecks')}次。全年召开安委会${val('committeeMtgs')}次、安全例会${val('regularMtgs')}次，协调解决重大问题${val('majorIssues')}项。全年累计兑现安全考核罚款${val('fineWan')}万元，发放隐患排查举报奖励${val('rewardWan')}万元，评选红旗/示范班组${val('redFlagTeams')}个。`,
-    `（二）治本攻坚收官与双重预防。对照治本攻坚三年行动（2024—2026年）清单，全年完成任务${val('actionDone')}/${val('actionTotal')}项（完成率${actionRes.text}）。更新岗位风险清单${val('riskTotal')}项，其中重大风险${val('riskMajor')}项、较大风险${val('riskLarger')}项。开展检查${val('inspectCount')}次，查出隐患${val('hazardFound')}项、完成整改${val('hazardFixed')}项（整改率${hazRes.text}）；重大隐患${val('majorHazardFound')}项、已销号${val('majorHazardFixed')}项（销号率${majorRes.text}）。双控数字化巡检到位率${fmtPct('doubleCtrlRate')}。`,
+    `（二）治本攻坚收官与标准化运行。对照治本攻坚三年行动（2024—2026年）清单，全年完成任务${val('actionDone')}/${val('actionTotal')}项（完成率${actionRes.text}）；对标GB 45673—2025和T/CCASC 1005—2023更新风险清单${val('riskTotal')}项（重大${val('riskMajor')}项、较大${val('riskLarger')}项）。开展检查${val('inspectCount')}次，查出隐患${val('hazardFound')}项、完成整改${val('hazardFixed')}项（整改率${hazRes.text}）；重大隐患${val('majorHazardFound')}项、已销号${val('majorHazardFixed')}项（销号率${majorRes.text}）。双控数字化巡检到位率${fmtPct('doubleCtrlRate')}。`,
     `（三）严管重大危险源与工艺风险。落实三类包保责任人（主要/技术/操作负责人）履职要求，包保履职率${fmtPct('baobaoRate', '100')}。重点盯防：${buildProcessDetail()}。全年完成安全仪表联锁核查${val('interlockChecks')}项，特种设备定期检验率${fmtPct('specialEquipRate', '100')}。`,
     `（四）严格特殊作业与检维修票证。按GB 30871-2022严格管控动火、受限空间、盲板抽堵、高处、吊装、临时用电等作业，抓实能量隔离、气体复测与现场专人监护。全年办票${val('permitCount')}张${excelStats.violTypeTop ? `（主要集中于：${excelStats.violTypeTop}）` : ''}，查处违章${val('violationCount')}起，票证抽查合格率${fmtPct('permitRate')}。${realCase ? `${realCase}` : ''}`,
     `（五）管住承包商全周期。严审准入资质、入厂三级教育与作业交底，全年审查承包商${val('contractorCount')}家，培训${val('contractorTrained')}人次，查处外委违章${val('contractorViolations')}起，清退${val('contractorRemoved')}家。`,
     `（六）培训演练、职业健康与消防。开展培训${val('trainSessions')}场次、${val('trainPeople')}人次，特种作业持证率${fmtPct('certRate', '100')}。修订预案及现场处置方案${val('planItems')}项，开展实战演练${val('drillCount')}次，补充应急物资${val('ppeItems')}项。组织${healthStr}检测及体检${val('healthChecks')}人；消防设施完好率${fmtPct('fireRate', '100')}，整改通道隐患${val('fireFixes')}处。`,
     `（七）安全投入与设备技改。按财资〔2022〕136号标准足额提取安全费用（提取率${fmtPct('feeExtractRate', '100')}），实际投入${val('investWan')}万元（目标${val('investTarget')}万元），完成报警联锁、人员定位、老旧管线更新等项目${val('techProjects')}项。`
   ];
-
   if (isEhs) {
     const slagPart = selectedHazards.has('电石库') || selectedHazards.has('PVC/乙炔')
       ? `电石渣综合利用率${fmtPct('carbideSlagRate')}，` : '';
@@ -718,16 +800,15 @@ function buildReportData() {
   return {
     rType: 'summary',
     title: isEhs ? `${company}${year}年度安全环保工作总结` : `${company}${year}年度安全生产工作总结`,
-    intro: `${year}年，${company}紧盯${hText}等装置运行实际，围绕治本攻坚三年行动收官和绿色合规运行，确保装置安稳长满优运行。全年发生生产安全事故${val('accidents')}起（死亡${val('deaths')}人、重伤${val('severe')}人、轻伤${val('minor')}人）；${val('fireLeakNote', '未发生火灾爆炸、较大以上泄漏')}；${val('occNote', '未发生新发职业病事件')}${isEhs ? `；环保行政处罚${val('envPenalty')}起` : ''}。${yoyNote ? `${yoyNote}。` : ''}现将全年情况总结如下。`,
+    intro: `${year}年，${company}紧盯${hText}等装置运行实际，对标GB 45673—2025围绕治本攻坚三年行动收官和绿色合规运行，确保装置安稳长满优运行。全年发生生产安全事故${val('accidents')}起（死亡${val('deaths')}人、重伤${val('severe')}人、轻伤${val('minor')}人）；${val('fireLeakNote', '未发生火灾爆炸、较大以上泄漏')}；${val('occNote', '未发生新发职业病事件')}${isEhs ? `；环保行政处罚${val('envPenalty')}起` : ''}。${yoyNote ? `${yoyNote}。` : ''}现将全年情况总结如下。`,
+    tableTitle: '一、年度主要指标完成情况',
+    tableHeaders: defaultHeaders,
     kpiRows,
     sec2: { h: '二、主要工作及成效', ps: mainPs },
     sec3: { h: '三、存在的主要问题', ps: problems },
     sec4: { h: `四、${nextYear}年重点工作安排`, ps: [`${nextYear}年紧扣“巩固治本攻坚成果、防重大风险、治重复隐患”主线，具体重点任务按附表挂账督办、季度考核。`] },
     tasks2027,
-    nextYear,
-    signDept: val('signDept', '安全环保部'),
-    reviewer: (document.getElementById('reviewer')?.value || '').trim(),
-    signDate: val('signDate', `${year}年12月23日`)
+    ...baseSign
   };
 }
 
@@ -736,8 +817,8 @@ function sectionsToPlain(secs) {
 }
 
 function reportToPlainText(r) {
-  let out = `${r.title}\n\n${r.intro}\n\n一、年度主要指标完成情况\n`;
-  for (const row of r.kpiRows) out += `${row[0]}｜目标:${row[1]}｜实际:${row[2]}｜同比:${row[3]}\n`;
+  let out = `${r.title}\n\n${r.intro}\n\n${r.tableTitle || '一、年度主要指标完成情况'}\n`;
+  for (const row of r.kpiRows) out += `${row.join('｜')}\n`;
   out += '\n' + sectionsToPlain([r.sec2, r.sec3, r.sec4]) + '\n';
   out += `\n附表一：${r.nextYear}年重点工作任务分解表\n`;
   for (const t of r.tasks2027) out += `${t[0]}. ${t[1]}（牵头：${t[2]}｜时限：${t[3]}｜标准：${t[4]}）\n`;
@@ -773,7 +854,6 @@ function updateBadges(plain) {
     xxEl.textContent = xxCount === 0 ? '待补 XX：0（可交差）' : `待补 XX：${xxCount} 处`;
     xxEl.className = xxCount === 0 ? 'pill pill-ok' : 'pill pill-warn';
   }
-
   let hits = 0;
   for (const w of Object.keys(CLICHE_MAP)) hits += plain.split(w).length - 1;
   const score = Math.max(0, 100 - hits * 5);
@@ -796,22 +876,17 @@ function buildMajor20TableHtml() {
   return `
     <h2>附表二：化工危化重大事故隐患判定标准（20项）逐项自查排除表</h2>
     <table border="1" cellspacing="0" cellpadding="5">
-      <thead><tr><th style="width:36px;">序</th><th>法定判定标准条款（应急部2020版）</th><th>自查排查确认结论</th><th>责任部门</th></tr></thead>
+      <thead><tr><th style="width:36px;">序</th><th>法定判定标准条款（对标GB 45673—2025）</th><th>自查排查确认结论</th><th>责任部门</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
   `;
 }
 
-// 改用双列 table 排版，保证网页预览、电脑 Word、手机 WPS 全部完美左右并排！
 function buildBeforeAfterHtml() {
   if (!beforeAfterCards.length) return '';
   const cardsHtml = beforeAfterCards.map((c, i) => `
     <table class="ba-card" border="1" cellspacing="0" cellpadding="6" style="width:100%;border-collapse:collapse;border:1pt solid #94A3B8;margin:10pt 0;">
-      <tr>
-        <td colspan="2" bgcolor="#F1F5F9" style="text-align:left;background:#F1F5F9;font-weight:bold;">
-          案例 ${i + 1}：${esc(c.desc || '典型隐患治理')}
-        </td>
-      </tr>
+      <tr><td colspan="2" bgcolor="#F1F5F9" style="text-align:left;background:#F1F5F9;font-weight:bold;">案例 ${i + 1}：${esc(c.desc || '典型隐患治理')}</td></tr>
       <tr>
         <td style="width:50%;text-align:center;vertical-align:top;">
           <div style="font-size:11px;color:#B91C1C;font-weight:bold;margin-bottom:4px;">整改前 (Before)</div>
@@ -822,11 +897,7 @@ function buildBeforeAfterHtml() {
           ${c.afterImg ? `<img src="${c.afterImg}" width="240" style="width:100%;max-width:240px;height:auto;display:block;margin:0 auto;" />` : '<span>未上传照片</span>'}
         </td>
       </tr>
-      <tr>
-        <td colspan="2" style="text-align:left;font-size:12px;">
-          <b>治理措施与验收：</b>${esc(c.solution || '已按标准完成整改并验收销号')}
-        </td>
-      </tr>
+      <tr><td colspan="2" style="text-align:left;font-size:12px;"><b>治理措施与验收：</b>${esc(c.solution || '已按标准完成整改并验收销号')}</td></tr>
     </table>
   `).join('');
   return `<h2>附录：典型隐患排查治理前后对比图集</h2>${cardsHtml}`;
@@ -841,14 +912,14 @@ function renderPreview() {
     updateBadges(customText);
     const lines = cleanMarkdown(customText).split(/\r?\n/);
     const firstLine = lines[0] || r.title;
-    const restHtml = renderProseLinesHtml(lines.slice(1).join('\n'));
-    box.innerHTML = `<h1 align="center">${decorateMarks(esc(firstLine))}</h1>${restHtml}`;
+    box.innerHTML = `<h1 align="center">${decorateMarks(esc(firstLine))}</h1>${renderProseLinesHtml(lines.slice(1).join('\n'))}`;
     return;
   }
 
+  const headersHtml = (r.tableHeaders || ['指标名称', '年度目标', '实际完成', '同比']).map(h => `<th>${esc(h)}</th>`).join('');
   const kpiHtml = r.kpiRows.map(row => {
-    const isErr = String(row[2]).includes('⚠️');
-    return `<tr><td>${esc(row[0])}</td><td>${esc(row[1])}</td><td style="${isErr ? 'color:#B91C1C;font-weight:bold;' : ''}">${decorateMarks(esc(row[2]))}</td><td>${esc(row[3])}</td></tr>`;
+    const isErr = row.some(cell => /⚠️|缺口/.test(String(cell)));
+    return `<tr>${row.map((cell, ci) => `<td style="${ci === 0 ? 'text-align:left;' : ''}${isErr && ci === row.length - 1 ? 'color:#B91C1C;font-weight:bold;' : ''}">${decorateMarks(esc(cell))}</td>`).join('')}</tr>`;
   }).join('');
   const taskHtml = r.tasks2027.map(t => `<tr><td>${t[0]}</td><td style="text-align:left;">${esc(t[1])}</td><td>${esc(t[2])}</td><td>${esc(t[3])}</td><td>${esc(t[4])}</td></tr>`).join('');
 
@@ -872,9 +943,9 @@ function renderPreview() {
   box.innerHTML = `
     <h1 align="center">${decorateMarks(esc(r.title))}</h1>
     <p>${decorateMarks(esc(r.intro))}</p>
-    <h2>一、年度主要指标完成情况</h2>
+    <h2>${esc(r.tableTitle || '一、年度主要指标完成情况')}</h2>
     <table border="1" cellspacing="0" cellpadding="5">
-      <thead><tr><th>指标名称</th><th>年度目标</th><th>实际完成</th><th>同比</th></tr></thead>
+      <thead><tr>${headersHtml}</tr></thead>
       <tbody>${kpiHtml}</tbody>
     </table>
     ${middleHtml}
@@ -934,11 +1005,9 @@ function autoReplaceCliches() {
     }
     return out;
   };
-  if (editMode) {
-    document.getElementById('rawEditor').value = replaceIn(document.getElementById('rawEditor').value);
-  } else if (customMode) {
-    customText = replaceIn(customText);
-  } else {
+  if (editMode) document.getElementById('rawEditor').value = replaceIn(document.getElementById('rawEditor').value);
+  else if (customMode) customText = replaceIn(customText);
+  else {
     const r = buildReportData();
     customMode = 'prose';
     customText = replaceIn(sectionsToPlain([r.sec2, r.sec3, r.sec4]));
@@ -1005,7 +1074,6 @@ async function runAiRewrite(mode) {
   const draftText = (mode === 'polish' || mode === 'problem')
     ? sectionsToPlain([r.sec2, r.sec3, r.sec4])
     : getCurrentPlainText();
-
   const audience = document.getElementById('audience')?.value || 'group';
   const map = { polish: 'btnPolish', problem: 'btnProb', ppt: 'btnPpt', speech: 'btnSpeech' };
   const btn = document.getElementById(map[mode]);
@@ -1018,7 +1086,6 @@ async function runAiRewrite(mode) {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || '生成失败');
-
     customText = cleanMarkdown(data.text);
     customMode = mode === 'polish' ? 'prose' : mode === 'problem' ? 'problem' : 'full';
     editMode = false; saveDraft();
@@ -1030,7 +1097,6 @@ async function runAiRewrite(mode) {
   finally { btn.disabled = false; btn.textContent = old; }
 }
 
-// 双模富文本复制：粘贴进微信是纯文本，粘贴进钉钉/飞书/Outlook 自带完整有线表格
 async function copyFullText() {
   const plain = getCurrentPlainText();
   const oldHl = radarHighlight; radarHighlight = false;
@@ -1058,13 +1124,12 @@ async function copyFullText() {
   showToast('全文已复制！');
 }
 
-// 导出 Word (.doc)：含 2x 高清工程图 + 附表硬分页 + 手机 WPS 完美兼容
 function exportWordDoc() {
   const oldHl = radarHighlight; radarHighlight = false;
   renderPreview();
 
   let chartEmbedHtml = '';
-  if (document.getElementById('attachCharts')?.checked) {
+  if (document.getElementById('attachCharts')?.checked && !['baobao_eval', 'budget'].includes(document.getElementById('reportType')?.value)) {
     const charts = drawMonochromeCharts();
     chartEmbedHtml = `
       <p style="text-align:center;margin:10pt 0 4pt;"><img src="${charts.hazTrendUrl}" width="520" style="width:100%;max-width:520px;height:auto;" /></p>
@@ -1115,9 +1180,7 @@ function exportWordDoc() {
         return `<td style="${wMatch ? wMatch[0] + ';' : ''}border:1pt solid #000;padding:5pt 6pt;text-align:${ta};">`;
       });
 
-    if (chartEmbedHtml) {
-      rawHtml = rawHtml.replace('</table>', `</table>${chartEmbedHtml}`);
-    }
+    if (chartEmbedHtml) rawHtml = rawHtml.replace('</table>', `</table>${chartEmbedHtml}`);
   }
 
   radarHighlight = oldHl;
@@ -1140,21 +1203,19 @@ function exportWordDoc() {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `${val('company','XX公司')}${val('year','2026')}年度安环总结(${document.getElementById('reportType')?.value || 'summary'}).doc`;
+  a.download = `${val('company','XX公司')}${val('year','2026')}-${document.getElementById('reportType')?.value || 'summary'}.doc`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
-  showToast('已导出规范排版 Word 公文（含硬分页、2x图表与对比图）');
+  showToast('已导出规范排版 Word 公文（含硬分页与 2x 图表）');
 }
 
 function exportJsonBackup() {
   const blob = new Blob([JSON.stringify(getDraftData(), null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  a.href = url;
-  a.download = `${val('company','安环')}-${val('year','2026')}-台账备份.json`;
-  a.click();
+  a.href = url; a.download = `${val('company','安环')}-${val('year','2026')}-全站台账备份.json`; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
-  showToast('已导出本地 JSON 备份（明年可直接导入对比）');
+  showToast('已导出 4 个视图的全量 JSON 备份！');
 }
 
 function importJsonDraft(input) {
@@ -1174,8 +1235,12 @@ function importJsonDraft(input) {
       autoYoyMap = d.autoYoyMap || {};
       if (d.excelStats) excelStats = d.excelStats;
       if (Array.isArray(d.beforeAfterCards)) beforeAfterCards = d.beforeAfterCards;
+      if (d.hubBackup && typeof hubData !== 'undefined') {
+        hubData = { ...hubData, ...d.hubBackup };
+        if (typeof saveHubData === 'function') saveHubData();
+      }
       renderHazardChips(); renderBeforeAfterManager(); saveDraft(); renderPreview();
-      showToast('已恢复 JSON 草稿！');
+      showToast('已完整恢复 JSON 备份（含 4 个视图）！');
     } catch { alert('JSON 文件格式不正确'); }
   };
   reader.readAsText(file);
@@ -1190,30 +1255,18 @@ function importLastYearForYoY(input) {
     try {
       const old = JSON.parse(String(reader.result));
       autoYoyMap = {};
-
-      const curAcc = Number(document.getElementById('accidents').value);
-      const oldAcc = Number(old.accidents);
-      if (!isNaN(curAcc) && !isNaN(oldAcc)) {
-        autoYoyMap['accidents'] = curAcc === oldAcc ? '持平' : (curAcc > oldAcc ? `+${curAcc - oldAcc}起` : `-${oldAcc - curAcc}起`);
-      }
-
-      const curMinor = Number(document.getElementById('minor').value);
-      const oldMinor = Number(old.minor);
-      if (!isNaN(curMinor) && !isNaN(oldMinor)) {
-        autoYoyMap['minor'] = curMinor === oldMinor ? '持平' : (curMinor > oldMinor ? `+${curMinor - oldMinor}人` : `-${oldMinor - curMinor}人`);
-      }
-
-      const curHaz = Number(document.getElementById('hazardFound').value);
-      const oldHaz = Number(old.hazardFound);
+      const curAcc = Number(document.getElementById('accidents').value), oldAcc = Number(old.accidents);
+      if (!isNaN(curAcc) && !isNaN(oldAcc)) autoYoyMap['accidents'] = curAcc === oldAcc ? '持平' : (curAcc > oldAcc ? `+${curAcc - oldAcc}起` : `-${oldAcc - curAcc}起`);
+      const curMinor = Number(document.getElementById('minor').value), oldMinor = Number(old.minor);
+      if (!isNaN(curMinor) && !isNaN(oldMinor)) autoYoyMap['minor'] = curMinor === oldMinor ? '持平' : (curMinor > oldMinor ? `+${curMinor - oldMinor}人` : `-${oldMinor - curMinor}人`);
+      const curHaz = Number(document.getElementById('hazardFound').value), oldHaz = Number(old.hazardFound);
       let hazYoyText = '';
       if (!isNaN(curHaz) && !isNaN(oldHaz) && oldHaz > 0) {
         const diffPct = (((curHaz - oldHaz) / oldHaz) * 100).toFixed(1);
         hazYoyText = Number(diffPct) >= 0 ? `+${diffPct}%` : `${diffPct}%`;
         autoYoyMap['hazard'] = hazYoyText;
       }
-
-      const curInv = Number(document.getElementById('investWan').value);
-      const oldInv = Number(old.investWan);
+      const curInv = Number(document.getElementById('investWan').value), oldInv = Number(old.investWan);
       let invYoyText = '';
       if (!isNaN(curInv) && !isNaN(oldInv) && oldInv > 0) {
         const diffPct = (((curInv - oldInv) / oldInv) * 100).toFixed(1);
@@ -1221,23 +1274,15 @@ function importLastYearForYoY(input) {
         autoYoyMap['invest'] = invYoyText;
         document.getElementById('yoyInvest').value = invYoyText;
       }
-
-      const curEnv = Number(document.getElementById('envPenalty').value);
-      const oldEnv = Number(old.envPenalty);
-      if (!isNaN(curEnv) && !isNaN(oldEnv)) {
-        autoYoyMap['env'] = curEnv === oldEnv ? '持平' : (curEnv > oldEnv ? `+${curEnv - oldEnv}起` : `-${oldEnv - curEnv}起`);
-      }
-
+      const curEnv = Number(document.getElementById('envPenalty').value), oldEnv = Number(old.envPenalty);
+      if (!isNaN(curEnv) && !isNaN(oldEnv)) autoYoyMap['env'] = curEnv === oldEnv ? '持平' : (curEnv > oldEnv ? `+${curEnv - oldEnv}起` : `-${oldEnv - curEnv}起`);
       const yoySummaries = [];
       if (autoYoyMap['accidents']) yoySummaries.push(`事故起数同比${autoYoyMap['accidents']}`);
       if (hazYoyText) yoySummaries.push(`隐患排查总数同比${Number(hazYoyText) >= 0 ? '增加' : '下降'}${hazYoyText.replace(/^[+-]/, '')}`);
       if (invYoyText) yoySummaries.push(`安全费用投入同比${Number(invYoyText) >= 0 ? '增长' : '减少'}${invYoyText.replace(/^[+-]/, '')}`);
-      if (yoySummaries.length) {
-        document.getElementById('yoyNote').value = yoySummaries.join('，');
-      }
-
+      if (yoySummaries.length) document.getElementById('yoyNote').value = yoySummaries.join('，');
       saveDraft(); renderPreview();
-      showToast('✅ 已对比去年数据！表格同比与说明框已自动计算生成');
+      showToast('✅ 已自动对比去年数据并填充同比列！');
     } catch { alert('读取去年 JSON 失败，请确认文件格式'); }
   };
   reader.readAsText(file);
@@ -1279,16 +1324,35 @@ function fillSample() {
       { name: '临时用电/其他', count: 86 }
     ]
   };
+  if (typeof hubData !== 'undefined') {
+    hubData.baobao = [
+      { name: '液氯储库/气化系统', level: '一级', headCount: '2', techCount: '4', opCount: '52' },
+      { name: '甲醇储罐区', level: '二级', headCount: '2', techCount: '4', opCount: '50' },
+      { name: '电石库', level: '三级', headCount: '2', techCount: '4', opCount: '52' }
+    ];
+    hubData.fees = [
+      { name: '安全设施设备更新（报警/联锁/防腐）', spent: '198', nextBudget: '220' },
+      { name: '个体防护用品（呼吸器/防化服/检测仪）', spent: '76', nextBudget: '82' },
+      { name: '安全教育培训与取证复审', spent: '42', nextBudget: '45' },
+      { name: '应急物资储备与实战演练', spent: '58', nextBudget: '65' },
+      { name: '安全生产责任保险（安责险）', spent: '48', nextBudget: '50' },
+      { name: '标准化（GB 45673）与双控平台建设', spent: '36', nextBudget: '40' },
+      { name: '安全评价、检测检验及其他合规支出', spent: '24', nextBudget: '28' }
+    ];
+    if (typeof saveHubData === 'function') saveHubData();
+  }
   for (const [k, v] of Object.entries(s)) {
     const el = document.getElementById(k); if (el) el.value = v;
   }
   customMode = ''; customText = ''; saveDraft(); renderPreview();
-  showToast('已填入全套示例台账与 Top3 洞察！');
+  showToast('已填入全套 4 视图示例数据，可切换报告类型与顶部标签体验！');
 }
 
 function resetAll() {
-  if (!confirm('确认清空本地保存的全部草稿？')) return;
+  if (!confirm('确认清空本地保存的全部草稿与中枢台数据？')) return;
   localStorage.removeItem(STORAGE_KEY);
+  if (typeof HUB_STORAGE_KEY !== 'undefined') localStorage.removeItem(HUB_STORAGE_KEY);
+  if (typeof createDefaultHub === 'function') hubData = createDefaultHub();
   for (const id of FIELD_IDS) {
     const el = document.getElementById(id); if (!el) continue;
     if (id === 'year') el.value = '2026';
