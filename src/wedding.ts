@@ -6,6 +6,9 @@ const VALID_SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,26}[a-z0-9])?$/;
 const VALID_THEMES = new Set(["ink", "champagne", "garden"]);
 const VALID_IMAGE_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 
+// 实例级建表缓存：避免每次查询都重复跑 DDL 浪费 D1 额度
+let weddingTablesReady = false;
+
 function escapeHtml(str: string): string {
   return String(str)
     .replace(/&/g, "&amp;")
@@ -20,7 +23,15 @@ function stripSpaces(str: string): string {
 }
 
 export async function ensureWeddingTables(db: D1Database) {
+  if (weddingTablesReady) return;
   await db.batch([
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS rate_limits (
+        ip TEXT PRIMARY KEY,
+        count INTEGER NOT NULL,
+        reset_at INTEGER NOT NULL
+      )`
+    ),
     db.prepare(
       `CREATE TABLE IF NOT EXISTS weddings (
         slug TEXT PRIMARY KEY,
@@ -95,6 +106,11 @@ export async function ensureWeddingTables(db: D1Database) {
         sent INTEGER NOT NULL DEFAULT 0
       )`
     ),
+    // 为 4 张业务表补全 slug 索引，彻底消除全表扫描
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_ws_slug ON wedding_seats(slug)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_wr_slug ON wedding_rsvps(slug)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_wp_slug ON wedding_photos(slug)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_wg_slug ON wedding_gifts(slug)"),
   ]);
 
   try {
@@ -102,6 +118,38 @@ export async function ensureWeddingTables(db: D1Database) {
       .prepare("ALTER TABLE wedding_rsvps ADD COLUMN attending INTEGER NOT NULL DEFAULT 1")
       .run();
   } catch {}
+
+  weddingTablesReady = true;
+}
+
+// 口令防爆破：同一 IP 输错 10 次锁定 1 小时
+async function isPinLocked(db: D1Database, key: string, maxFails: number): Promise<boolean> {
+  const row = await db
+    .prepare("SELECT count, reset_at FROM rate_limits WHERE ip = ?")
+    .bind(key)
+    .first<{ count: number; reset_at: number }>();
+  if (!row || Date.now() > row.reset_at) return false;
+  return row.count >= maxFails;
+}
+
+async function recordPinFail(db: D1Database, key: string): Promise<void> {
+  const now = Date.now();
+  const row = await db
+    .prepare("SELECT count, reset_at FROM rate_limits WHERE ip = ?")
+    .bind(key)
+    .first<{ count: number; reset_at: number }>();
+  if (!row || now > row.reset_at) {
+    await db
+      .prepare("INSERT OR REPLACE INTO rate_limits (ip, count, reset_at) VALUES (?, 1, ?)")
+      .bind(key, now + 3600_000)
+      .run();
+  } else {
+    await db.prepare("UPDATE rate_limits SET count = count + 1 WHERE ip = ?").bind(key).run();
+  }
+}
+
+async function clearPinFail(db: D1Database, key: string): Promise<void> {
+  await db.prepare("DELETE FROM rate_limits WHERE ip = ?").bind(key).run();
 }
 
 interface WeddingRow {
@@ -257,8 +305,10 @@ export async function handleWeddingRequest(request: Request, env: Env): Promise<
       return Response.json({ error: "请填写新郎和新娘姓名" }, { status: 400 });
     }
 
+    // 未指定时生成 6 位高强度字母+数字随机口令，杜绝 4 位数字被撞库
     const adminPin =
-      (body.adminPin || "").trim().slice(0, 16) || String(Math.floor(1000 + Math.random() * 8999));
+      (body.adminPin || "").trim().slice(0, 16) ||
+      crypto.randomUUID().replace(/-/g, "").slice(0, 6);
     const guestPin = (body.guestPin || "").trim().slice(0, 10);
     const theme = VALID_THEMES.has(body.theme || "") ? body.theme! : "ink";
     const ownerEmail = (body.ownerEmail || "").trim().toLowerCase();
@@ -335,11 +385,36 @@ export async function handleWeddingRequest(request: Request, env: Env): Promise<
     return Response.json({ error: "这份婚礼手账不存在或已过保留期" }, { status: 404 });
   }
 
+  const ip = request.headers.get("cf-connecting-ip") || "local";
   const coupleTitle = `${w.groom} & ${w.bride}`;
 
+  // 宾客口令检查（含输错限流）
+  async function requireGuestOrFail(): Promise<Response | null> {
+    if (!w!.guest_pin) return null;
+    const gKey = `wgfail:${ip}:${slug}`;
+    if (await isPinLocked(env.DB, gKey, 20)) {
+      return Response.json({ error: "口令尝试次数过多，请 1 小时后再试" }, { status: 429 });
+    }
+    if (!checkGuestPin(w!, request, url)) {
+      const hasAttempt = Boolean(
+        request.headers.get("x-guest-pin") || url.searchParams.get("pin")
+      );
+      if (hasAttempt) await recordPinFail(env.DB, gKey);
+      return Response.json({ locked: true, error: "请先输入正确的邀请口令" }, { status: 403 });
+    }
+    return null;
+  }
+
   if (sub === "/state" && request.method === "GET") {
+    const gKey = `wgfail:${ip}:${slug}`;
+    if (w.guest_pin && (await isPinLocked(env.DB, gKey, 20))) {
+      return Response.json({ error: "口令尝试次数过多，请 1 小时后再试" }, { status: 429 });
+    }
     const unlocked = checkGuestPin(w, request, url);
     if (!unlocked) {
+      if (request.headers.get("x-guest-pin") || url.searchParams.get("pin")) {
+        await recordPinFail(env.DB, gKey);
+      }
       return Response.json({
         locked: true,
         slug: w.slug,
@@ -393,9 +468,8 @@ export async function handleWeddingRequest(request: Request, env: Env): Promise<
   }
 
   if (sub === "/seat" && request.method === "GET") {
-    if (!checkGuestPin(w, request, url)) {
-      return Response.json({ error: "请先输入邀请口令" }, { status: 403 });
-    }
+    const blocked = await requireGuestOrFail();
+    if (blocked) return blocked;
     const cleanName = stripSpaces(url.searchParams.get("name") || "");
     if (!cleanName) return Response.json({ matches: [] });
     const rows = await env.DB.prepare(
@@ -411,9 +485,8 @@ export async function handleWeddingRequest(request: Request, env: Env): Promise<
   }
 
   if (sub === "/rsvp" && request.method === "POST") {
-    if (!checkGuestPin(w, request, url)) {
-      return Response.json({ error: "请先输入邀请口令" }, { status: 403 });
-    }
+    const blocked = await requireGuestOrFail();
+    if (blocked) return blocked;
     const body = (await request.json()) as {
       guestName?: string;
       attending?: boolean | number;
@@ -440,7 +513,6 @@ export async function handleWeddingRequest(request: Request, env: Env): Promise<
     const blessing = (body.blessing || "").trim().slice(0, 140);
     const now = Date.now();
 
-    // 兼容空格差异进行同名更新
     const normalizedInput = stripSpaces(guestName);
     const allNames = await env.DB.prepare(
       "SELECT id, guest_name FROM wedding_rsvps WHERE slug = ?"
@@ -471,9 +543,8 @@ export async function handleWeddingRequest(request: Request, env: Env): Promise<
   }
 
   if (sub === "/photo" && request.method === "POST") {
-    if (!checkGuestPin(w, request, url)) {
-      return Response.json({ error: "请先输入邀请口令" }, { status: 403 });
-    }
+    const blocked = await requireGuestOrFail();
+    if (blocked) return blocked;
     const body = (await request.json()) as { author?: string; image?: string };
     const author = (body.author || "亲友").trim().slice(0, 16) || "亲友";
     const img = (body.image || "").trim();
@@ -496,9 +567,8 @@ export async function handleWeddingRequest(request: Request, env: Env): Promise<
   }
 
   if (sub === "/capsule" && request.method === "POST") {
-    if (!checkGuestPin(w, request, url)) {
-      return Response.json({ error: "请先输入邀请口令" }, { status: 403 });
-    }
+    const blocked = await requireGuestOrFail();
+    if (blocked) return blocked;
     if (!w.owner_email) {
       return Response.json({ error: "新人尚未填写纪念日收件邮箱" }, { status: 400 });
     }
@@ -517,13 +587,20 @@ export async function handleWeddingRequest(request: Request, env: Env): Promise<
   }
 
   if (sub.startsWith("/admin/")) {
+    const failKey = `wafail:${ip}:${slug}`;
+    if (await isPinLocked(env.DB, failKey, 10)) {
+      return Response.json({ error: "管理口令连续输错次数过多，已锁定 1 小时" }, { status: 429 });
+    }
+
     let bodyObj: Record<string, unknown> = {};
     if (request.method === "POST") {
       bodyObj = (await request.json().catch(() => ({}))) as Record<string, unknown>;
     }
     if (!checkAdminPin(w, request, typeof bodyObj.adminPin === "string" ? bodyObj.adminPin : undefined)) {
+      await recordPinFail(env.DB, failKey);
       return Response.json({ error: "主家管理口令不正确" }, { status: 403 });
     }
+    await clearPinFail(env.DB, failKey);
 
     if (sub === "/admin/dashboard" && request.method === "GET") {
       const [seatsRes, rsvpsRes, gifts] = await Promise.all([
@@ -553,7 +630,6 @@ export async function handleWeddingRequest(request: Request, env: Env): Promise<
         }
       }
 
-      // 计算「待确认名单」：在座位表中但尚未提交 RSVP 的宾客（按去空格后姓名比对）
       const pendingGuests = seatRows.filter(
         (s) => !respondedSet.has(stripSpaces(s.guest_name))
       );
@@ -588,7 +664,6 @@ export async function handleWeddingRequest(request: Request, env: Env): Promise<
       return Response.json({ ok: true });
     }
 
-    // 智能批量导入座位：防误粘礼金（跳过 ¥ 开头金额行）+ 多分隔符 + 同名覆盖
     if (sub === "/admin/seats/import" && request.method === "POST") {
       const text = String(bodyObj.text || "");
       const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 150);
@@ -613,7 +688,6 @@ export async function handleWeddingRequest(request: Request, env: Env): Promise<
         if (parts.length < 2) {
           parts = line.split(/[\s\u3000]+/).map((p) => p.trim()).filter(Boolean);
         }
-        // 防呆：过滤明显误粘进来的礼金行（如 "万娜 ¥800 女方"）
         if (parts.length < 2 || !parts[0] || /^[¥￥]\s*\d+/.test(parts[1])) {
           skipped += 1;
           continue;
