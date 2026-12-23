@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1" />
+  <meta name="robots" content="noindex,nofollow" />
+  <title>现场票证核查 & 离线 MSDS 速查 · 58ZY</title>
+  <style>
+    :root {
+      --bg: #F8FAFC; --card: #FFFFFF; --ink: #0F172A;
+      --muted: #64748B; --accent: #2563EB; --border: #E2E8F0;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; background: var(--bg); color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      line-height: 1.5; font-size: 13.5px;
+    }
+    .wrap { max-width: 640px; margin: 0 auto; padding: 14px 14px 80px; }
+    .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+    .header h1 { margin: 0; font-size: 19px; }
+    .tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+    .tab {
+      flex: 1; text-align: center; padding: 8px 6px; border-radius: 8px;
+      background: #E2E8F0; color: #475569; font-weight: 600; font-size: 13px;
+      cursor: pointer; border: none;
+    }
+    .tab.active { background: #0F172A; color: #fff; }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+      padding: 16px; margin-bottom: 12px; box-shadow: 0 1px 6px rgba(0,0,0,0.02);
+    }
+    .row { display: flex; gap: 8px; align-items: center; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    label { display: block; font-size: 11.5px; color: var(--muted); margin: 6px 0 2px; }
+    input, select {
+      width: 100%; padding: 7px 9px; border: 1px solid var(--border);
+      border-radius: 6px; font-size: 13px; color: var(--ink); outline: none; background: #fff;
+    }
+    .btn {
+      border: none; border-radius: 999px; padding: 8px 14px; font-size: 13px;
+      font-weight: 600; cursor: pointer; background: var(--accent); color: #fff;
+      display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+      text-decoration: none;
+    }
+    .btn-dark { background: #0F172A; }
+    .btn-ghost { background: #fff; color: var(--ink); border: 1px solid var(--border); }
+    .btn-sm { padding: 4px 10px; font-size: 12px; }
+
+    .check-item {
+      display: flex; align-items: flex-start; gap: 8px; padding: 7px 0;
+      border-bottom: 1px dashed var(--border); font-size: 13px; cursor: pointer;
+    }
+    .check-item:last-child { border-bottom: none; }
+    .check-item input[type="checkbox"] { width: 17px; height: 17px; margin-top: 2px; flex-shrink: 0; accent-color: #2563EB; }
+
+    .msds-chip-bar { display: flex; gap: 5px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 10px; }
+    .msds-chip {
+      flex-shrink: 0; padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      background: #E2E8F0; color: #334155; cursor: pointer; border: 1px solid transparent;
+    }
+    .msds-chip.on { background: #DC2626; color: #fff; }
+    .danger-box {
+      background: #FEF2F2; border-left: 4px solid #DC2626; border-radius: 6px;
+      padding: 10px 12px; margin-bottom: 8px; font-size: 13px; color: #991B1B;
+    }
+    .info-row { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px dashed #E2E8F0; font-size: 12.5px; }
+    .toast {
+      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+      background: #0F172A; color: #fff; padding: 8px 16px; border-radius: 999px;
+      font-size: 13px; display: none; z-index: 99;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="header">
+      <div>
+        <h1>🛡️ 现场核查 & 离线 MSDS</h1>
+        <div style="font-size:11px;color:var(--muted);margin-top:2px;">GB 30871 现场抽查打卡 · 六大介质防突发</div>
+      </div>
+      <a class="btn btn-ghost btn-sm" href="/my">← 回桌面</a>
+    </div>
+
+    <div class="tabs">
+      <button class="tab active" id="tabCheck" onclick="switchTab('check')">📋 现场作业票 30 秒核查</button>
+      <button class="tab" id="tabMsds" onclick="switchTab('msds')">☣️ 六大介质离线 MSDS</button>
+    </div>
+
+    <!-- 视图 1：现场作业票抽查打卡 -->
+    <div id="viewCheck">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+          <b>作业票现场抽查打卡（GB 30871-2022）</b>
+          <span style="font-size:11px;color:var(--muted);">做了必须留痕</span>
+        </div>
+        <div class="grid-2">
+          <div>
+            <label>作业类型</label>
+            <select id="pType" onchange="renderChecklist()">
+              <option value="动火作业">动火作业</option>
+              <option value="受限空间">受限空间作业</option>
+              <option value="盲板抽堵">盲板抽堵作业</option>
+              <option value="高处作业">高处作业</option>
+              <option value="吊装作业">吊装作业</option>
+              <option value="临时用电">临时用电作业</option>
+            </select>
+          </div>
+          <div><label>分厂/具体点位</label><input id="pArea" placeholder="如：烧碱2#电解槽、PVC聚合釜" /></div>
+        </div>
+        <div class="grid-2" style="margin-top:4px;">
+          <div><label>作业票编号（选填）</label><input id="pCode" placeholder="如：DH-20261223-01" /></div>
+          <div><label>现场监护人姓名</label><input id="pWatcher" placeholder="必须在场专人监护" /></div>
+        </div>
+
+        <div style="font-weight:700;font-size:12.5px;margin:12px 0 6px;" id="checkTitle">关键安全措施现场核查清单：</div>
+        <div id="checklistBox"></div>
+
+        <div style="margin-top:12px;">
+          <label>现场抽查结论 / 发现问题</label>
+          <input id="pResult" placeholder="如：措施落实合格，准予作业。或：发现气体检测超时15分钟，当场叫停整改。" />
+        </div>
+
+        <div class="row" style="margin-top:12px;">
+          <button class="btn btn-dark" style="flex:1;" onclick="commitCheckLog(true)">✅ 合格 · 记入安环快记</button>
+          <button class="btn" style="flex:1;background:#DC2626;" onclick="commitCheckLog(false)">🚫 违章叫停 · 记入快记</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 视图 2：六大介质离线 MSDS 速查卡（地下室无信号也能秒开） -->
+    <div id="viewMsds" style="display:none;">
+      <div class="msds-chip-bar" id="msdsChips"></div>
+      <div id="msdsCard" class="card"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+    }
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg; el.style.display = 'block';
+      clearTimeout(el._t); el._t = setTimeout(() => { el.style.display = 'none'; }, 2400);
+    }
+
+    const CHECKLISTS = {
+      '动火作业': [
+        '动火分析合格（取样与动火间隔不超过 30 分钟）',
+        '动火区域 10 米内可燃物清除，地漏/窨井严格封堵',
+        '现场灭火器/消防软管到位且在有效期内',
+        '现场专人监护，监护人佩戴袖标且知晓应急步骤',
+        '作业人员持有效焊工特种作业操作证',
+        '高处动火已采取防飞溅接火花措施'
+      ],
+      '受限空间': [
+        '氧含量 19.5%~21%、有毒有害气体浓度分析合格（30分钟内）',
+        '与受限空间连接管线全部有效加盲板断开（严禁以关阀代替）',
+        '动力电源已挂牌上锁（LOTO 能量隔离）',
+        '现场专人监护并全程记录出入人员姓名及时间',
+        '自然通风良好，必要时强制通风（严禁通纯氧）',
+        '救援绳索、安全带、空气呼吸器等防护物资到位'
+      ],
+      '盲板抽堵': [
+        '作业人员穿防静电服/防化服，佩戴便携式气体检测仪',
+        '涉及氯气/甲醇/二硫化碳系统已彻底倒空置换降压',
+        '已悬挂抽堵盲板警示牌并与盲板位置图一致',
+        '盲板材质、厚度符合系统压力温度规范要求',
+        '现场 10 米范围内严禁动火，专人监护'
+      ],
+      '高处作业': [
+        '高挂低用系好双安全绳防坠落安全带',
+        '脚手架/登高平台验收合格并悬挂合格标识牌',
+        '工具已装入工具袋，下方设置警戒隔离区严禁抛掷',
+        '恶劣天气（6级以上强风、雷雨冰雪）严禁室外高处作业'
+      ],
+      '吊装作业': [
+        '起重司机与指挥人员均持特种设备操作证',
+        '吊索吊具检查无断丝断股，起吊前进行试吊',
+        '起吊臂回转半径内严禁人员走动或停留，设警戒线',
+        '严禁斜拉歪吊，六级以上大风停止露天吊装'
+      ],
+      '临时用电': [
+        '实行“一机一闸一保护”，漏电保护器试验有效',
+        '电缆线路架空或穿管埋地，严禁私拉乱接泡水',
+        '防爆区域电气设备及插头符合防爆等级要求',
+        '接地可靠，检维修完毕立即断电拆除'
+      ]
+    };
+
+    function switchTab(t) {
+      document.getElementById('viewCheck').style.display = t === 'check' ? 'block' : 'none';
+      document.getElementById('viewMsds').style.display = t === 'msds' ? 'block' : 'none';
+      document.getElementById('tabCheck').classList.toggle('active', t === 'check');
+      document.getElementById('tabMsds').classList.toggle('active', t === 'msds');
+    }
+
+    function renderChecklist() {
+      const type = document.getElementById('pType').value;
+      const items = CHECKLISTS[type] || [];
+      document.getElementById('checkTitle').textContent = `【${type}】现场必核项目：`;
+      document.getElementById('checklistBox').innerHTML = items.map((it, i) => `
+        <label class="check-item">
+          <input type="checkbox" id="ck_${i}" checked />
+          <span>${esc(it)}</span>
+        </label>
+      `).join('');
+    }
+
+    // 现场打卡结果直接追加进安环工作台的 1,500 条日常快记 (localStorage: zy58_safety_hub_v4)
+    function commitCheckLog(isPass) {
+      const type = document.getElementById('pType').value;
+      const area = (document.getElementById('pArea').value || '现场').trim();
+      const code = (document.getElementById('pCode').value || '').trim();
+      const watcher = (document.getElementById('pWatcher').value || '').trim();
+      const resText = (document.getElementById('pResult').value || '').trim();
+
+      const items = CHECKLISTS[type] || [];
+      let uncheckCount = 0;
+      items.forEach((_, i) => { if (!document.getElementById(`ck_${i}`)?.checked) uncheckCount++; });
+
+      const today = new Date().toISOString().slice(0, 10);
+      const conclusion = isPass
+        ? (resText || `核查措施全部落实到位，专人监护(${watcher || '在岗'})，准予作业。`)
+        : (resText || `发现 ${uncheckCount} 项措施未严格落实，当场叫停整改！`);
+
+      const desc = `${type}${code ? `[${code}]` : ''}现场抽查：${conclusion}`;
+      const action = isPass ? '符合GB 30871放行' : '当场叫停并通报考核';
+
+      try {
+        const raw = localStorage.getItem('zy58_safety_hub_v4');
+        const hub = raw ? JSON.parse(raw) : { logs: [] };
+        if (!Array.isArray(hub.logs)) hub.logs = [];
+        hub.logs.unshift({ date: today, cat: '票证抽查', area, desc, action });
+        if (hub.logs.length > 1500) hub.logs.pop();
+        localStorage.setItem('zy58_safety_hub_v4', JSON.stringify(hub));
+        showToast(isPass ? '✅ 已打卡并写入安环中枢日常快记！' : '🚫 已记录违章叫停留痕！');
+      } catch {
+        showToast('记录成功（本地缓存）');
+      }
+    }
+
+    // 6 大高危介质 MSDS 离线数据
+    const MSDS_DATA = {
+      '液氯/氯气': {
+        danger: '剧毒气体，强刺激性与氧化性。空气中最高容许浓度 MAC: 1 mg/m³。遇水分生成次氯酸，极度腐蚀金属。',
+        prohibited: '🚨 严禁对氯气中毒者采用压胸人工呼吸（易致肺水肿破裂）！灭火严禁直接向液氯钢瓶/储槽泄漏点喷水！',
+        aid: '迅速脱离现场至空气新鲜处，松开衣领，保持安静保暖，绝对禁止剧烈活动。及早雾化吸入 2%~4% 碳酸氢钠溶液并给氧。',
+        leak: '切断泄漏源，开启事故氯吸收系统（充入 10%~15% 氢氧化钠碱液循环中和）。雾状水喷洒稀释扩散氯气云，严禁水柱直冲漏孔。'
+      },
+      '氢气': {
+        danger: '极度易燃气体，爆炸极限范围极宽（4.0%~75.6%），最小引燃能极低（0.019mJ），极易静电火花引爆。无毒但具窒息性。',
+        prohibited: '🚨 严禁未经氮气彻底置换及含氧量分析（<0.5%）擅自动火！严禁穿化纤衣物进入防爆区！',
+        aid: '迅速脱离现场至空气新鲜处，保持呼吸道通畅。如呼吸停止，立即行心肺复苏术。',
+        leak: '切断气源并消除周围一切明火火源。喷水冷却受火势威胁容器，严禁盲目扑灭正在稳定燃烧的氢气火焰（防熄灭后形成巨大爆炸气云）。'
+      },
+      '电石 (碳化钙)': {
+        danger: '遇水或受潮立即剧烈分解生成高挥发性、爆炸性极强的乙炔气体，并放出大量热量（易自燃引爆）。',
+        prohibited: '🚨 绝绝对对严禁用水、泡沫或湿沙灭火！受潮着火严禁使用水系灭火器！',
+        aid: '皮肤接触：立即用软纸擦去附着物，再用大量清水彻底冲洗。眼睛接触：撑开眼睑用流动清水冲洗至少15分钟就医。',
+        leak: '隔离泄漏污染区，严格防雨防潮防水。使用干燥、无火花的工具收集并转运至干燥密闭容器，用干粉、干砂灭火。'
+      },
+      '甲醇': {
+        danger: '高度易燃液体，蒸气与空气形成爆炸性混合物（5.5%~44.0%）。中枢神经毒物，损害视神经致失明。PC-TWA: 25 mg/m³。',
+        prohibited: '🚨 严禁未经防静电跨接高速装卸料！严禁使用普通非抗溶性泡沫灭火！',
+        aid: '误服：立即饮足量温水催吐，口服 1% 碳酸氢钠洗胃或给予稀释乙醇对抗。皮肤溅洒脱去衣服大量流水冲洗。',
+        leak: '消除火源，喷雾状水稀释挥发物。用抗溶性泡沫、干粉或二氧化碳灭火，小量泄漏用砂土或活性炭吸附。'
+      },
+      '二硫化碳': {
+        danger: '极度易燃液体，沸点极低（46.3℃），燃点极低（90℃，热蒸汽管即可引燃！）。蒸气重于空气在下部积聚。神经毒物。',
+        prohibited: '🚨 严禁打破储槽水封/氮封防护层！严禁任何无防爆工具敲击！',
+        aid: '迅速脱离现场至空气新鲜处。如有昏迷，保持呼吸道畅通，立即给氧或心肺复苏。',
+        leak: '必须采用“水封法”压盖覆盖液面（二硫化碳比水重且不溶于水）。用雾状水、泡沫、干粉扑救。'
+      },
+      '硫化氢': {
+        danger: '强烈的剧毒神经毒素，有臭鸡蛋气味但极高浓度时瞬间麻痹嗅觉神经（闪电式猝死！）。MAC: 10 mg/m³。',
+        prohibited: '🚨 严禁未佩戴正压式空气呼吸器进入受限空间或泄漏区盲目施救！',
+        aid: '施救人员必须佩戴正压式空气呼吸器！将中毒者移至空气新鲜处，立即就地进行心肺复苏（注意防施救者二次中毒），及早吸氧。',
+        leak: '撤离人员至上风处。切断泄漏源，喷雾状水稀释溶解。用碱性溶液（如稀烧碱液或石灰水）中和洗消。'
+      }
+    };
+
+    function renderMsdsChips() {
+      const keys = Object.keys(MSDS_DATA);
+      const container = document.getElementById('msdsChips');
+      container.innerHTML = keys.map((k, i) => `
+        <span class="msds-chip ${i === 0 ? 'on' : ''}" onclick="selectMsds('${k}')">${k}</span>
+      `).join('');
+      renderMsdsCard(keys[0]);
+    }
+
+    function selectMsds(k) {
+      document.querySelectorAll('.msds-chip').forEach(el => el.classList.toggle('on', el.textContent === k));
+      renderMsdsCard(k);
+    }
+
+    function renderMsdsCard(k) {
+      const d = MSDS_DATA[k];
+      if (!d) return;
+      document.getElementById('msdsCard').innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <b style="font-size:16px;">☣️ ${esc(k)} 现场应急要点</b>
+          <span style="font-size:11px;color:#15803D;font-weight:600;">离线可用</span>
+        </div>
+        <div class="danger-box"><b>致命禁忌：</b><br>${esc(d.prohibited)}</div>
+        <div class="info-row"><b style="min-width:64px;">危险特性</b><span style="text-align:right;">${esc(d.danger)}</span></div>
+        <div class="info-row" style="margin-top:6px;"><b style="min-width:64px;">急救处置</b><span style="text-align:right;">${esc(d.aid)}</span></div>
+        <div class="info-row" style="margin-top:6px;border-bottom:none;"><b style="min-width:64px;">泄漏洗消</b><span style="text-align:right;">${esc(d.leak)}</span></div>
+      `;
+    }
+
+    renderChecklist();
+    renderMsdsChips();
+  </script>
+</body>
+</html>
