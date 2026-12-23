@@ -4,16 +4,15 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <meta name="robots" content="noindex,nofollow" />
-  <title>化工安环年度总结工作台 V3.0 · 老科长实干版</title>
+  <title>氯碱化工安环合规中枢台 V4.0 · 老科长实干版</title>
   <link rel="stylesheet" href="/safety.css" />
-  <!-- 本地解析 Excel 库（纯前端浏览器内存执行，绝不向网络上传台账文件） -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 </head>
 <body>
   <div class="topbar no-print">
     <div class="topbar-left">
-      <span class="topbar-title">化工安环年度总结工作台 V3.0</span>
-      <span class="pill pill-ok">🔒 纯本地运行 · 台账不入库</span>
+      <span class="topbar-title">氯碱化工安环合规中枢台 V4.0</span>
+      <span class="pill pill-ok">🔒 纯本地运行 · 零数据入库</span>
       <span class="pill pill-warn" id="xxBadge">待补 XX：—</span>
       <span class="pill pill-ok" id="scoreBadge">实干度：100%</span>
     </div>
@@ -30,9 +29,17 @@
     </div>
   </div>
 
-  <div class="layout">
+  <!-- V4.0 四视图中枢导航栏 -->
+  <nav class="hub-nav no-print">
+    <button class="hub-tab active" id="tab-report" onclick="switchSafetyView('report')">📝 文书生成（6套报告）</button>
+    <button class="hub-tab" id="tab-audit" onclick="switchSafetyView('audit')">⚖️ 四账核对 &amp; 包保频次</button>
+    <button class="hub-tab" id="tab-log" onclick="switchSafetyView('log')">⏱️ 日常异常/票证快记</button>
+    <button class="hub-tab" id="tab-archive" onclick="switchSafetyView('archive')">📁 8大类档案总目录</button>
+  </nav>
+
+  <!-- 视图 1：文书生成工作台 -->
+  <div class="layout" id="view-report">
     <div class="no-print">
-      <!-- 减负神器：拖入 Excel 台账自动统计 -->
       <details class="group" open>
         <summary><span>📥 拖入车间 Excel 台账自动统计（免手算）</span><span class="calc-badge">减负推荐</span></summary>
         <div class="group-body">
@@ -40,7 +47,7 @@
             <div style="font-size:22px;margin-bottom:2px;">📑</div>
             <div class="dropzone-text"><b>点击选择</b> 或 <b>直接将 Excel 台账拖拽到这里</b></div>
             <div class="muted" style="font-size:11px;margin-top:2px;">
-              支持《隐患排查台账.xlsx》或《特殊作业台账.xlsx》（浏览器本地离线解析，0数据外发）
+              智能跳过首行大标题，本地解析《隐患台账》《作业票台账》，自动提炼 Top3 车间与类型
             </div>
             <input type="file" id="excelFileInput" accept=".xlsx,.xls,.csv" hidden onchange="handleExcelFile(this.files[0])" />
           </div>
@@ -53,15 +60,17 @@
         </div>
       </details>
 
-      <!-- 报告属性与分流 -->
       <details class="group" open>
-        <summary><span>1. 报告类型 · 汇报口径 · 装置板块</span><span class="calc-badge">核心</span></summary>
+        <summary><span>1. 报告类型 · 汇报口径 · 装置板块</span><span class="calc-badge">6套文书</span></summary>
         <div class="group-body">
-          <label><b>选择生成的公文类型（不同法定报告格式自动切换）</b></label>
+          <label><b>选择生成的公文类型（一键切换）</b></label>
           <select id="reportType" style="border-color:#3B82F6;background:#F0F7FF;font-weight:700;">
             <option value="summary">🏢 企业安全环保年度工作总结（综合大总结）</option>
-            <option value="director">🛡️ 安全总监2026年度安全生产履职述职报告（总监专用）</option>
-            <option value="first_resp">⚖️ 企业主要负责人2026年度安全生产履职报告（第一责任人）</option>
+            <option value="director">🛡️ 安全总监年度安全生产履职述职报告</option>
+            <option value="first_resp">⚖️ 企业主要负责人安全生产履职报告（第一责任人）</option>
+            <option value="hazard_analysis">📊 隐患排查治理年度分析报告（含涉氯/电石根源）</option>
+            <option value="baobao_eval">🏭 重大危险源包保履职年度评估报告（联动核查表）</option>
+            <option value="budget">💰 安全费用年度核算与明年预算建议（联动7科目）</option>
           </select>
 
           <div class="grid-2" style="margin-top:8px;">
@@ -92,20 +101,18 @@
         </div>
       </details>
 
-      <!-- 真实毛边细节 -->
       <details class="group" open>
         <summary><span>2. 去 AI 味核心：真实毛边细节</span><span style="font-size:11px;color:#B45309;">强烈推荐</span></summary>
         <div class="group-body" style="background:#FFFDF5;">
-          <label>今年最典型的一件实事（月份/车间/违章或险情处置）</label>
+          <label>今年最典型的一件实事（可从「日常快记」一键送入）</label>
           <textarea id="realCase" rows="2" placeholder="例：6月PVC二期大修中，当场叫停外委队伍2起未复测氧含量进受限空间作业，罚款并停工复训。"></textarea>
           <label>今年还没彻底根治的一块硬骨头</label>
-          <textarea id="realPain" rows="2" placeholder="例：热电老旧蒸汽管线部分弯头减薄严重，受停产窗口限制尚有3处待明年春检更换。"></textarea>
+          <textarea id="realPain" rows="2" placeholder="例：热电老旧蒸汽管线部分弯头腐蚀减薄严重，受停产窗口限制尚有3处待明年春检更换。"></textarea>
           <label>指标综合变动说明（选填，导入去年JSON后可自动填）</label>
           <input id="yoyNote" placeholder="例：事故起数同比持平，一般隐患总数同比下降11.4%" />
         </div>
       </details>
 
-      <!-- 事故与安全费用 -->
       <details class="group">
         <summary><span>3. 事故指标 · 安全费用（财资〔2022〕136号）</span></summary>
         <div class="group-body">
@@ -131,7 +138,6 @@
         </div>
       </details>
 
-      <!-- 责任制、治本攻坚、包保 -->
       <details class="group">
         <summary><span>4. 责任制 · 治本攻坚收官 · 包保与双控</span><span class="calc-badge" id="hazRateMini"></span></summary>
         <div class="group-body">
@@ -162,7 +168,6 @@
         </div>
       </details>
 
-      <!-- 特殊作业、承包商、奖惩 -->
       <details class="group">
         <summary><span>5. 特殊作业 · 承包商 · 奖惩 · 培训应急</span></summary>
         <div class="group-body">
@@ -191,7 +196,6 @@
         </div>
       </details>
 
-      <!-- 生态环境 -->
       <details class="group">
         <summary><span>6. 生态环境保护（安环双线必含）</span></summary>
         <div class="group-body">
@@ -208,21 +212,16 @@
         </div>
       </details>
 
-      <!-- 避险免责《重大事故隐患 20 条》自查附表开关 -->
       <details class="group">
-        <summary><span>7. 《重大隐患判定标准》20条排除附表</span><span class="calc-badge">避险免责</span></summary>
+        <summary><span>7. 《重大隐患判定标准》20条排除附表</span><span class="calc-badge">GB 45673</span></summary>
         <div class="group-body">
           <label style="display:flex;align-items:center;gap:6px;font-weight:700;color:var(--ink);">
             <input type="checkbox" id="attachMajor20" checked style="width:16px;height:16px;accent-color:var(--accent);" />
             <span>在公文末尾附《危化品重大事故隐患20条逐项自查排除表》</span>
           </label>
-          <div class="muted" style="font-size:11px;margin-top:4px;">
-            自动附带应急管理部《化工和危险化学品重大隐患判定标准》20项对照（自动化联锁、切断阀、防爆电气、特殊作业等，默认全部确认“无此重大隐患情形，均已受控”）。
-          </div>
         </div>
       </details>
 
-      <!-- 隐患整改前后对比画册 -->
       <details class="group">
         <summary><span>8. 隐患整改“Before / After”对比画册</span><span class="calc-badge" id="baCountBadge">0 组</span></summary>
         <div class="group-body">
@@ -235,17 +234,13 @@
         </div>
       </details>
 
-      <!-- 图表内嵌与落款 -->
       <details class="group">
         <summary><span>9. 公文单色工程图表 · 落款设置</span></summary>
         <div class="group-body">
           <label style="display:flex;align-items:center;gap:6px;font-weight:700;color:var(--ink);margin-bottom:8px;">
             <input type="checkbox" id="attachCharts" checked style="width:16px;height:16px;accent-color:var(--accent);" />
-            <span>在导出 Word 中自动绘制并嵌入单色工程走势图表</span>
+            <span>在导出 Word 中自动嵌入 2x 高清工程走势图表</span>
           </label>
-          <div class="muted" style="font-size:11px;margin-bottom:8px;">
-            （含“月度隐患排查治理走势折线图”及“GB 30871 特殊作业票证分类占比图”，激光打印黑白清晰）
-          </div>
           <div class="grid-3">
             <div><label>编制部门/人员</label><input id="signDept" value="安全环保部" /></div>
             <div><label>审核/分管领导</label><input id="reviewer" placeholder="分管安全副总" /></div>
@@ -255,7 +250,6 @@
       </details>
     </div>
 
-    <!-- 右侧：实时公文预览 + 去 AI 味体检 + 导出 -->
     <div class="right-sticky">
       <div class="toolbar no-print">
         <button class="btn" onclick="exportWordDoc()">📄 导出 Word 公文 (.doc)</button>
@@ -277,21 +271,30 @@
 
       <div class="radar-box no-print" id="radarBox"></div>
 
-      <!-- 正式公文纸张预览区 -->
       <div class="paper" id="previewBox"></div>
       <textarea id="rawEditor" style="display:none;min-height:600px;font-family:'FangSong','Songti SC',serif;font-size:14.5px;line-height:1.85;padding:24px;"></textarea>
     </div>
   </div>
 
-  <!-- 用于生成单色工程图表的离屏画布（静默绘制转 Base64 嵌入 Word） -->
+  <!-- 视图 2：四账核对 & 三类包保频次 & 证据链 & 7科目费用 -->
+  <div class="hub-wrap" id="view-audit" style="display:none;"></div>
+
+  <!-- 视图 3：日常异常/票证快记 -->
+  <div class="hub-wrap" id="view-log" style="display:none;"></div>
+
+  <!-- 视图 4：8大类年度安全档案总目录 -->
+  <div class="hub-wrap" id="view-archive" style="display:none;"></div>
+
+  <!-- 离屏画布：生成 2x 高清打印级单色工程图 -->
   <div style="position:fixed;left:-9999px;top:-9999px;">
-    <canvas id="canvasHazTrend" width="680" height="260"></canvas>
-    <canvas id="canvasPermitBar" width="680" height="260"></canvas>
+    <canvas id="canvasHazTrend" width="1360" height="520"></canvas>
+    <canvas id="canvasPermitBar" width="1360" height="520"></canvas>
   </div>
 
   <div class="toast" id="toast"></div>
 
-  <!-- 引入核心逻辑驱动脚本 -->
+  <!-- 先加载 hub 数据，确保文书视图首次渲染即可读取包保与费用明细 -->
+  <script src="/safety-hub.js"></script>
   <script src="/safety.js"></script>
 </body>
 </html>
