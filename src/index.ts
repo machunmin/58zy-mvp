@@ -16,7 +16,6 @@ const CHAPTERS_PER_VOLUME = 50;
 const DEFAULT_OPENING =
   "凌晨两点，便利店的自动门突然开了一次，但门外没有风，也没有人，只有地上躺着一张写着「2027」的旧车票……";
 
-// 实例级建表缓存，避免每次请求重复执行 DDL 浪费 D1 额度
 let extraTablesReady = false;
 
 function escapeHtml(str: string): string {
@@ -37,7 +36,6 @@ function safeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-// 原生 Web Crypto 校验 Resend / Svix Webhook 签名（无需第三方库）
 async function verifySvixSignature(
   request: Request,
   rawBody: string,
@@ -48,7 +46,6 @@ async function verifySvixSignature(
   const svixSig = request.headers.get("svix-signature") || "";
   if (!svixId || !svixTs || !svixSig) return false;
 
-  // 防重放：允许前后 5 分钟时间偏差
   const tsNum = Number(svixTs);
   if (isNaN(tsNum) || Math.abs(Date.now() / 1000 - tsNum) > 300) return false;
 
@@ -327,6 +324,15 @@ export default {
         return env.ASSETS.fetch(request);
       }
 
+      // 日常随手记本（纯本地实时保存）
+      if ((url.pathname === "/notes" || url.pathname === "/notes/") && request.method === "GET") {
+        const res = await env.ASSETS.fetch(new URL("/notes.html", request.url));
+        const headers = new Headers(res.headers);
+        headers.set("content-type", "text/html; charset=utf-8");
+        headers.set("cache-control", "no-store");
+        return new Response(res.body, { status: res.status, headers });
+      }
+
       // 化工安环总结工作台（纯本地隐私不落库）
       if (
         url.pathname === "/safety" ||
@@ -347,7 +353,7 @@ export default {
         return handleWeddingRequest(request, env);
       }
 
-      // 脑洞 #1：2027 跨年实时同步电子烟花墙
+      // 2027 跨年实时同步电子烟花墙
       if (url.pathname === "/fireworks" && request.method === "GET") {
         return env.ASSETS.fetch(new URL("/fireworks.html", request.url));
       }
@@ -377,7 +383,7 @@ export default {
         return fwStub.fetch(request);
       }
 
-      // 脑洞 #5：零界面“回邮件接龙小说” + 满 50 章结集出版
+      // 回邮件接龙小说 + 满 50 章结集出版
       if (url.pathname === "/story" && request.method === "GET") {
         return env.ASSETS.fetch(new URL("/story.html", request.url));
       }
@@ -404,7 +410,6 @@ export default {
       if (url.pathname === "/api/webhooks/resend-inbound" && request.method === "POST") {
         const rawBodyText = await request.text();
 
-        // 若配置了 RESEND_WEBHOOK_SECRET（建议在 Cloudflare Secrets 写入新重置的 whsec_...），严格校验官方签名
         if (env.RESEND_WEBHOOK_SECRET?.trim()) {
           const valid = await verifySvixSignature(
             request,
