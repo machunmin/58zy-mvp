@@ -757,3 +757,40 @@ ${styleGuard}
   }
   return "";
 }
+// ==========================================================
+// 9. 随手拍报销专用：发票/车票/差旅小票 OCR 结构化提取
+// ==========================================================
+export interface InvoiceOcrResult {
+  date: string;
+  merchant: string;
+  category: string;
+  amount: number;
+  invoiceNo: string;
+}
+
+export async function parseInvoiceGeneral(
+  env: AiEnv,
+  imageDataUrl: string
+): Promise<InvoiceOcrResult | null> {
+  const prompt = `请识别这张发票、收据、打车票、高铁票或餐饮小票。提取关键报销信息，严格输出 JSON（不要输出多余解释）：
+{
+  "date": "开票/消费日期如 2026-12-23，没看清填当天",
+  "merchant": "开票方或商户名称（不超过16字）",
+  "category": "费用类别（从：餐饮客饭, 交通差旅, 办公劳保, 住宿酒店, 其它 中选）",
+  "amount": 数字金额（元，浮点数）,
+  "invoiceNo": "发票号码或订单号，没有留空"
+}`;
+
+  const raw = await callGemini(env.GEMINI_API_KEY, prompt, imageDataUrl, 9000);
+  if (!raw) return null;
+  const parsed = cleanAndParseJson<Partial<InvoiceOcrResult>>(raw);
+  if (!parsed || typeof parsed.amount !== "number" || parsed.amount <= 0) return null;
+
+  return {
+    date: String(parsed.date || "").slice(0, 12) || new Date().toISOString().slice(0, 10),
+    merchant: String(parsed.merchant || "零星消费").slice(0, 16),
+    category: String(parsed.category || "其它").slice(0, 10),
+    amount: Math.round(Number(parsed.amount) * 100) / 100,
+    invoiceNo: String(parsed.invoiceNo || "").slice(0, 30),
+  };
+}
