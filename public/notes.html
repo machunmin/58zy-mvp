@@ -20,10 +20,10 @@
       font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
       line-height: 1.55; -webkit-font-smoothing: antialiased;
     }
-    .wrap { max-width: 680px; margin: 0 auto; padding: 16px 14px 80px; }
+    .wrap { max-width: 680px; margin: 0 auto; padding: 14px 14px 104px; }
     .header {
       display: flex; justify-content: space-between; align-items: center; gap: 10px;
-      margin-bottom: 12px;
+      flex-wrap: wrap; margin-bottom: 6px;
     }
     .header h1 { margin: 0; font-size: 22px; letter-spacing: -0.3px; }
     .pill { font-size: 12px; color: var(--muted); }
@@ -36,13 +36,18 @@
     .btn-ghost { background: #fff; color: var(--ink); border: 1px solid var(--border); }
     .btn-sm { padding: 5px 10px; font-size: 12px; }
 
-    .search-bar {
-      position: relative; margin-bottom: 14px;
+    /* 吸顶搜索栏：下滑找记录时也能随时搜索 */
+    .sticky-search {
+      position: sticky; top: 0; z-index: 20;
+      background: rgba(246, 245, 240, 0.92);
+      backdrop-filter: blur(8px);
+      padding: 8px 0 12px;
     }
+    .search-bar { position: relative; }
     .search-bar input {
       width: 100%; padding: 11px 36px 11px 38px; border-radius: 12px;
       border: 1px solid var(--border); background: #fff; font-size: 15px;
-      color: var(--ink); outline: none; box-shadow: 0 2px 8px rgba(0,0,0,0.02);
+      color: var(--ink); outline: none; box-shadow: 0 2px 8px rgba(0,0,0,0.03);
     }
     .search-bar input:focus { border-color: var(--accent); }
     .search-icon {
@@ -54,6 +59,18 @@
       background: none; border: none; color: var(--muted); font-size: 16px;
       cursor: pointer; display: none; padding: 4px;
     }
+
+    /* 悬浮右下角 "+ 记一条" 按钮：翻再多记录也随时点得到 */
+    .fab {
+      position: fixed; right: 18px; bottom: 24px; z-index: 50;
+      border: none; border-radius: 999px;
+      background: var(--accent); color: #fff;
+      padding: 13px 20px; font-size: 15px; font-weight: 700;
+      box-shadow: 0 8px 22px rgba(217, 119, 6, 0.38);
+      cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+      transition: transform 0.12s;
+    }
+    .fab:active { transform: scale(0.95); }
 
     .note-card {
       background: var(--card); border: 1px solid var(--border); border-radius: 14px;
@@ -88,7 +105,6 @@
     }
     .act-btn:hover { background: var(--bg); color: var(--ink); }
 
-    /* 编辑界面 */
     .editor-wrap { display: none; }
     .editor-top {
       display: flex; justify-content: space-between; align-items: center;
@@ -110,7 +126,7 @@
     mark { background: #FDE68A; color: #92400E; padding: 0 2px; border-radius: 3px; }
     .empty-box { text-align: center; padding: 60px 20px; color: var(--muted); }
     .toast {
-      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+      position: fixed; bottom: 84px; left: 50%; transform: translateX(-50%);
       background: var(--ink); color: #fff; padding: 8px 16px; border-radius: 999px;
       font-size: 13px; display: none; z-index: 99;
     }
@@ -125,26 +141,31 @@
           <h1>📝 随手记</h1>
           <span class="pill" id="countText">共 0 条记录 · 本地实时保存</span>
         </div>
-        <div style="display:flex;gap:6px;align-items:center;">
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
           <button class="btn btn-ghost btn-sm" onclick="exportNotesTxt()">导出TXT</button>
           <button class="btn btn-ghost btn-sm" onclick="exportBackup()">备份</button>
           <label class="btn btn-ghost btn-sm" style="margin:0;cursor:pointer;">
             恢复 <input type="file" accept=".json" hidden onchange="importBackup(this)" />
           </label>
-          <button class="btn btn-accent" onclick="openNewNote()">+ 记一条</button>
+          <button class="btn btn-accent btn-sm" onclick="openNewNote()">+ 记一条</button>
         </div>
       </div>
 
-      <div class="search-bar">
-        <span class="search-icon">🔍</span>
-        <input id="searchInput" placeholder="搜索标题或正文内容..." oninput="onSearchInput(this.value)" />
-        <button class="clear-search" id="clearSearchBtn" onclick="clearSearch()">✕</button>
+      <div class="sticky-search">
+        <div class="search-bar">
+          <span class="search-icon">🔍</span>
+          <input id="searchInput" placeholder="搜索标题或正文内容..." oninput="onSearchInput(this.value)" />
+          <button class="clear-search" id="clearSearchBtn" onclick="clearSearch()">✕</button>
+        </div>
       </div>
 
       <div id="notesList"></div>
+
+      <!-- 悬浮新增按钮：列表再长也永远在右下角 -->
+      <button class="fab" onclick="openNewNote()">＋ 记一条</button>
     </div>
 
-    <!-- 编辑页（输入即自动保存，退出自动落盘） -->
+    <!-- 编辑页 -->
     <div id="editorView" class="editor-wrap">
       <div class="editor-top">
         <button class="btn btn-ghost btn-sm" onclick="exitEditor()">← 退出（自动保存）</button>
@@ -191,7 +212,6 @@
       }
     }
 
-    // 核心规则：有标题用标题，没标题自动抓取正文首行前20字
     function resolveNoteTitle(rawTitle, content) {
       const t = (rawTitle || '').trim();
       if (t) return { title: t.slice(0, 60), autoTitle: false };
@@ -250,7 +270,7 @@
       if (!filtered.length) {
         container.innerHTML = notes.length
           ? `<div class="empty-box">未找到包含「${esc(searchQuery)}」的标题或内容</div>`
-          : `<div class="empty-box"><div style="font-size:32px;margin-bottom:8px;">🗒️</div>还没有任何记录，点击右上角「+ 记一条」开始吧！<br><span style="font-size:12px;">写完直接退出即可，没填标题会自动截取内容作标题。</span></div>`;
+          : `<div class="empty-box"><div style="font-size:32px;margin-bottom:8px;">🗒️</div>还没有任何记录，点击右下角「＋ 记一条」开始吧！<br><span style="font-size:12px;">写完直接退出即可，没填标题会自动截取内容作标题。</span></div>`;
         return;
       }
 
@@ -313,7 +333,6 @@
 
     function openEditorUi(note) {
       currentId = note.id;
-      // 若之前是自动抓取的标题，打开编辑时标题栏保持空白方便用户随时补充自定义标题
       document.getElementById('editTitle').value = note.autoTitle ? '' : (note.title || '');
       document.getElementById('editContent').value = note.content || '';
       document.getElementById('charCount').textContent = `${(note.content || '').length} 字`;
@@ -345,23 +364,16 @@
     }
 
     function exitEditor() {
-      if (location.hash === '#edit') {
-        history.back(); // 会触发 hashchange/popstate 回到列表
-      } else {
-        closeEditorToList();
-      }
+      if (location.hash === '#edit') history.back();
+      else closeEditorToList();
     }
 
-    // 监听手机物理返回键 / 浏览器后退退出编辑页
     window.addEventListener('hashchange', () => {
       if (location.hash !== '#edit' && currentId) closeEditorToList();
     });
-
-    // 关闭页面或切后台前兜底落盘
     window.addEventListener('pagehide', saveCurrentFromInputs);
     window.addEventListener('beforeunload', saveCurrentFromInputs);
 
-    // 实时输入自动保存
     ['editTitle', 'editContent'].forEach(id => {
       document.getElementById(id).addEventListener('input', () => {
         const len = document.getElementById('editContent').value.length;
