@@ -1,0 +1,152 @@
+:root {
+  --bg: #F3F5F8;
+  --card: #FFFFFF;
+  --ink: #1F2937;
+  --muted: #64748B;
+  --accent: #1D4ED8;
+  --warn: #B45309;
+  --danger: #B91C1C;
+  --ok: #15803D;
+  --border: #E2E8F0;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 13.5px; line-height: 1.5;
+}
+.topbar {
+  background: #0F172A; color: #F8FAFC; padding: 10px 18px;
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+}
+.topbar-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.topbar-title { font-size: 15px; font-weight: 700; letter-spacing: 0.5px; }
+.pill {
+  font-size: 11px; padding: 2px 9px; border-radius: 999px;
+  border: 1px solid rgba(255,255,255,0.22); background: rgba(255,255,255,0.08);
+}
+.pill-ok { background: rgba(34,197,94,0.18); color: #86EFAC; border-color: rgba(134,239,172,0.4); }
+.pill-warn { background: rgba(239,68,68,0.22); color: #FCA5A5; border-color: rgba(252,165,165,0.45); }
+.layout {
+  max-width: 1440px; margin: 0 auto; padding: 14px;
+  display: grid; grid-template-columns: 460px 1fr; gap: 14px; align-items: start;
+}
+@media (max-width: 1040px) { .layout { grid-template-columns: 1fr; } }
+
+details.group {
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: 10px; margin-bottom: 10px; overflow: hidden;
+  box-shadow: 0 1px 6px rgba(15, 23, 42, 0.03);
+}
+details.group > summary {
+  padding: 11px 14px; font-weight: 700; font-size: 13px; cursor: pointer;
+  background: #F8FAFC; border-bottom: 1px solid transparent; list-style: none;
+  display: flex; justify-content: space-between; align-items: center;
+}
+details.group[open] > summary { border-bottom-color: var(--border); color: var(--accent); }
+.group-body { padding: 10px 14px 14px; }
+
+.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
+.grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+label { display: block; font-size: 11.5px; color: var(--muted); margin: 6px 0 2px; }
+input, textarea, select {
+  width: 100%; padding: 6px 8px; border: 1px solid var(--border);
+  border-radius: 6px; font-size: 13px; color: var(--ink); outline: none;
+  font-family: inherit; background: #fff;
+}
+input:focus, textarea:focus, select:focus { border-color: var(--accent); }
+
+.chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
+.chip {
+  font-size: 11.5px; padding: 3px 9px; border-radius: 999px;
+  border: 1px solid var(--border); background: #F8FAFC; cursor: pointer; user-select: none;
+}
+.chip.on { background: #DBEAFE; border-color: #3B82F6; color: #1E40AF; font-weight: 600; }
+
+.dropzone {
+  border: 2px dashed #93C5FD; border-radius: 8px; background: #F0F7FF;
+  padding: 14px; text-align: center; cursor: pointer; transition: background 0.2s;
+  margin-top: 6px;
+}
+.dropzone:hover, .dropzone.dragover { background: #E0EFFF; border-color: #2563EB; }
+.dropzone-text { font-size: 12px; color: #1E40AF; }
+
+.btn {
+  border: none; border-radius: 6px; padding: 6px 11px; font-size: 12.5px;
+  font-weight: 600; cursor: pointer; background: var(--accent); color: #fff;
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+}
+.btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.btn-dark { background: #1E293B; color: #fff; }
+.btn-warn { background: #B45309; color: #fff; }
+.btn-ghost { background: #fff; color: var(--ink); border: 1px solid var(--border); }
+.toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; align-items: center; }
+
+.radar-box {
+  border-radius: 8px; padding: 9px 12px; font-size: 12px;
+  margin-bottom: 10px; display: none; border: 1px solid transparent;
+}
+.paper {
+  background: #fff; border: 1px solid #CBD5E1; border-radius: 10px;
+  padding: 34px 38px; min-height: 620px;
+  font-family: "FangSong", "STFangsong", "Songti SC", Georgia, serif;
+  font-size: 14.5px; line-height: 1.88; color: #111827;
+}
+.paper h1 {
+  text-align: center; font-size: 22px; margin: 0 0 16px;
+  font-family: "SimHei", "STHeiti", sans-serif; letter-spacing: 1px;
+}
+.paper h2 {
+  font-size: 15.5px; margin: 16px 0 6px;
+  font-family: "SimHei", "STHeiti", sans-serif;
+}
+.paper p { text-indent: 2em; margin: 5px 0; }
+.paper table {
+  width: 100%; border-collapse: collapse; margin: 10px 0;
+  font-family: "SimSun", "Songti SC", serif; font-size: 12px;
+}
+.paper th, .paper td {
+  border: 1px solid #334155; padding: 5px 6px; text-align: center;
+}
+.paper th { background: #F1F5F9; font-weight: 700; }
+.sign-block {
+  margin-top: 26px; text-align: right; font-family: "FangSong", "Songti SC", serif;
+  line-height: 1.9; font-size: 14px;
+}
+
+/* 整改前后卡片网格 */
+.ba-grid {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+  background: #F8FAFC; padding: 10px; border-radius: 8px;
+  border: 1px solid var(--border); margin-top: 8px;
+}
+.ba-box { text-align: center; }
+.ba-box img {
+  width: 100%; max-height: 140px; object-fit: cover;
+  border-radius: 5px; border: 1px solid #CBD5E1; display: block;
+}
+.ba-label { font-size: 11px; font-weight: 700; color: var(--muted); margin-bottom: 4px; }
+
+mark.ai-hit { background: #FDE68A; color: #92400E; padding: 0 2px; border-radius: 2px; }
+mark.xx-hit { background: #FEE2E2; color: #B91C1C; padding: 0 3px; border-radius: 2px; font-weight: 700; }
+.calc-badge { font-size: 11px; color: var(--ok); font-weight: 600; }
+.calc-error { font-size: 11px; color: var(--danger); font-weight: 700; }
+.right-sticky { position: sticky; top: 12px; }
+.toast {
+  position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+  background: #0F172A; color: #fff; padding: 8px 16px; border-radius: 999px;
+  font-size: 13px; display: none; z-index: 99;
+}
+
+/* 打印与保存 PDF 全面优化：彻底禁止裁头裁尾 */
+@media print {
+  @page { size: A4; margin: 18mm 16mm; }
+  .no-print { display: none !important; }
+  body { background: #fff !important; }
+  .layout { display: block !important; padding: 0 !important; }
+  .right-sticky { position: static !important; top: auto !important; }
+  .paper { border: none !important; padding: 0 !important; box-shadow: none !important; min-height: auto !important; }
+  tr, .sign-block, .ba-card { break-inside: avoid; page-break-inside: avoid; }
+  mark.xx-hit, mark.ai-hit { background: none !important; color: inherit !important; font-weight: normal !important; }
+}
