@@ -1237,7 +1237,7 @@ function exportWordDoc() {
       `${docHtml}\r\n\r\n` +
       mimeParts.join('') +
       `--${b}--\r\n`;
-    blob = new Blob(['\uFEFF', mhtml], { type: 'application/msword;charset=utf-8' });
+    blob = new Blob([mhtml], { type: 'application/msword;charset=utf-8' });
   } else {
     blob = new Blob(['\uFEFF', docHtml], { type: 'application/msword;charset=utf-8' });
   }
