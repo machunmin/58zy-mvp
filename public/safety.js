@@ -867,16 +867,16 @@ function updateBadges(plain) {
 function buildMajor20TableHtml() {
   const rows = MAJOR_HAZARD_20.map((item, idx) => `
     <tr>
-      <td style="width:36px;">${idx + 1}</td>
-      <td style="text-align:left;">${esc(item)}</td>
-      <td style="color:#15803D;font-weight:600;">已排查确认：无此情形（受控）</td>
-      <td>各车间/安环部</td>
+      <td style="width:28px;padding:2.5pt 3pt;font-size:8.5pt;">${idx + 1}</td>
+      <td style="text-align:left;padding:2.5pt 5pt;font-size:8.5pt;">${esc(item)}</td>
+      <td style="color:#15803D;font-weight:600;width:136px;padding:2.5pt 4pt;font-size:8.5pt;">无此情形（受控）</td>
+      <td style="width:78px;padding:2.5pt 4pt;font-size:8.5pt;">各车间/安环</td>
     </tr>
   `).join('');
   return `
     <h2>附表二：化工危化重大事故隐患判定标准（20项）逐项自查排除表</h2>
-    <table border="1" cellspacing="0" cellpadding="5">
-      <thead><tr><th style="width:36px;">序</th><th>法定判定标准条款（对标GB 45673—2025）</th><th>自查排查确认结论</th><th>责任部门</th></tr></thead>
+    <table border="1" cellspacing="0" cellpadding="3" style="font-size:8.5pt;">
+      <thead><tr><th style="width:28px;">序</th><th>法定判定标准条款（对标GB 45673—2025）</th><th style="width:136px;">自查结论</th><th style="width:78px;">责任部门</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
   `;
@@ -927,6 +927,15 @@ function renderPreview() {
   }).join('');
   const taskHtml = r.tasks2027.map(t => `<tr><td>${t[0]}</td><td style="text-align:left;">${esc(t[1])}</td><td>${esc(t[2])}</td><td>${esc(t[3])}</td><td>${esc(t[4])}</td></tr>`).join('');
 
+  let chartHtml = '';
+  if (document.getElementById('attachCharts')?.checked && !['baobao_eval', 'budget'].includes(r.rType)) {
+    const charts = drawMonochromeCharts();
+    chartHtml = `
+      <p style="text-align:center;text-indent:0;margin:10pt 0 4pt;"><img src="${charts.hazTrendUrl}" width="520" height="199" style="max-width:100%;height:auto;" /></p>
+      <p style="text-align:center;text-indent:0;margin:4pt 0 12pt;"><img src="${charts.permitBarUrl}" width="520" height="199" style="max-width:100%;height:auto;" /></p>
+    `;
+  }
+
   let middleHtml = '';
   let fullPlainForRadar = `${r.title}\n${r.intro}\n`;
   if (customMode === 'prose') {
@@ -952,6 +961,7 @@ function renderPreview() {
       <thead><tr>${headersHtml}</tr></thead>
       <tbody>${kpiHtml}</tbody>
     </table>
+    ${chartHtml}
     ${middleHtml}
     <h2>附表一：${esc(r.nextYear)}年重点工作任务分解表</h2>
     <table border="1" cellspacing="0" cellpadding="5">
@@ -1132,15 +1142,6 @@ function exportWordDoc() {
   const oldHl = radarHighlight; radarHighlight = false;
   renderPreview();
 
-  let chartEmbedHtml = '';
-  if (document.getElementById('attachCharts')?.checked && !['baobao_eval', 'budget'].includes(document.getElementById('reportType')?.value)) {
-    const charts = drawMonochromeCharts();
-    chartEmbedHtml = `
-      <p style="text-align:center;text-indent:0;margin:10pt 0 4pt;"><img src="${charts.hazTrendUrl}" width="520" height="199" /></p>
-      <p style="text-align:center;text-indent:0;margin:4pt 0 12pt;"><img src="${charts.permitBarUrl}" width="520" height="199" /></p>
-    `;
-  }
-
   let rawHtml = '';
   if (editMode) {
     const lines = cleanMarkdown(document.getElementById('rawEditor').value).split(/\r?\n/);
@@ -1160,7 +1161,7 @@ function exportWordDoc() {
       .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, '<p style="text-align:center;margin:6pt 0 16pt;"><b style="font-size:18pt;">$1</b></p><p style="margin:0;">&nbsp;</p>')
       .replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, (_, title) => {
         const needBreak = /^附表|^附录/.test(title.trim());
-        return `${needBreak ? pageBreak : ''}<p style="text-align:left;margin:12pt 0 6pt;"><b style="font-size:14pt;">${title}</b></p>`;
+        return `${needBreak ? pageBreak : ''}<p style="text-align:left;margin:10pt 0 5pt;"><b style="font-size:14pt;">${title}</b></p>`;
       })
       .replace(/<p([^>]*)>([\s\S]*?)<\/p>/gi, (_, attrs, inner) => {
         if (/text-align:(center|right)/i.test(attrs) || inner === '&nbsp;' || /text-indent\s*:\s*0/.test(attrs)) {
@@ -1174,42 +1175,80 @@ function exportWordDoc() {
         return `<p style="text-align:right;margin:3pt 0;">${inner}</p>`;
       })
       .replace(/<\/?(thead|tbody)[^>]*>/gi, '')
-      .replace(/<table[^>]*>/gi, '<table border="1" cellspacing="0" cellpadding="5" style="border-collapse:collapse;width:100%;border:1pt solid #000;margin:10pt 0;font-size:10.5pt;">')
-      .replace(/<th[^>]*>([\s\S]*?)<\/th>/gi, '<td bgcolor="#F1F5F9" style="border:1pt solid #000;background:#F1F5F9;padding:5pt 6pt;text-align:center;"><b>$1</b></td>')
+      // Word 单元格内去掉 max-width/height:auto，保留纯 width/height 属性
+      .replace(/<img([^>]*)style="[^"]*"([^>]*)>/gi, '<img$1$2>')
+      .replace(/<table([^>]*)>/gi, (_, attrs) => {
+        const isSmall = /8\.5pt/.test(attrs);
+        return `<table border="1" cellspacing="0" cellpadding="${isSmall ? 3 : 5}" style="border-collapse:collapse;width:100%;border:1pt solid #000;margin:8pt 0;font-size:${isSmall ? '8.5pt' : '10.5pt'};">`;
+      })
+      .replace(/<th([^>]*)>([\s\S]*?)<\/th>/gi, (_, attrs, inner) => {
+        const wCss = attrs.match(/width\s*:\s*[^;"]+/i);
+        return `<td bgcolor="#F1F5F9" style="${wCss ? wCss[0] + ';' : ''}border:1pt solid #000;background:#F1F5F9;padding:4pt 4pt;text-align:center;"><b>${inner}</b></td>`;
+      })
       .replace(/<td([^>]*)>/gi, (_, attrs) => {
         const alignMatch = attrs.match(/text-align\s*:\s*(left|right|center)/i);
         const ta = alignMatch ? alignMatch[1] : 'center';
         const wAttr = /width="50%"/i.test(attrs) ? ' width="50%"' : '';
         const wCss = attrs.match(/width\s*:\s*[^;"]+/i);
-        return `<td${wAttr} style="${wCss ? wCss[0] + ';' : ''}border:1pt solid #000;padding:5pt 6pt;text-align:${ta};vertical-align:top;">`;
+        const fsCss = attrs.match(/font-size\s*:\s*[^;"]+/i);
+        const padCss = attrs.match(/padding\s*:\s*[^;"]+/i);
+        return `<td${wAttr} style="${wCss ? wCss[0] + ';' : ''}${fsCss ? fsCss[0] + ';' : ''}${padCss ? padCss[0] + ';' : 'padding:4pt 5pt;'}border:1pt solid #000;text-align:${ta};vertical-align:top;">`;
       });
-
-    if (chartEmbedHtml) rawHtml = rawHtml.replace('</table>', `</table>${chartEmbedHtml}`);
   }
 
   radarHighlight = oldHl;
   if (oldHl) renderPreview();
 
-  const docHtml = `
-    <html xmlns:o="urn:schemas-microsoft-com:office:office"
-          xmlns:w="urn:schemas-microsoft-com:office:word"
-          xmlns="http://www.w3.org/TR/REC-html40">
-    <head><meta charset="utf-8" />
-      <style>
-        @page { size: A4; margin: 2.3cm 2.2cm; }
-        body { font-family: FangSong, "Songti SC", serif; font-size: 14pt; line-height: 1.75; color:#000; }
-        table { border-collapse:collapse; width:100%; margin:10pt 0; font-size:10.5pt; }
-      </style>
-    </head><body><p style="margin:0;font-size:2pt;line-height:2pt;">&nbsp;</p>${rawHtml}</body></html>`;
+  // 将所有 data:image/...;base64 抽离为真正的 MHTML 二进制附件，解决 Word/WPS 丢弃内联 Base64 图片问题
+  const mimeParts = [];
+  let imgIdx = 0;
+  const wrapB64 = (s) => s.replace(/(.{76})/g, '$1\r\n');
+  rawHtml = rawHtml.replace(/src="data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=]+)"/gi, (_, mime, b64) => {
+    const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
+    const loc = `file:///C:/doc/img_${imgIdx++}.${ext}`;
+    mimeParts.push(
+      `--${'----=_NextPart_58ZY_DOC'}\r\n` +
+      `Content-Location: ${loc}\r\n` +
+      `Content-Transfer-Encoding: base64\r\n` +
+      `Content-Type: ${mime}\r\n\r\n` +
+      `${wrapB64(b64)}\r\n`
+    );
+    return `src="${loc}"`;
+  });
 
-  const blob = new Blob(['\uFEFF', docHtml], { type: 'application/msword;charset=utf-8' });
+  const docHtml =
+    `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">` +
+    `<head><meta charset="utf-8" /><style>` +
+    `@page { size: A4; margin: 2.0cm 2.0cm; }` +
+    `body { font-family: FangSong, "Songti SC", serif; font-size: 13.5pt; line-height: 1.65; color:#000; }` +
+    `table { border-collapse:collapse; width:100%; margin:8pt 0; }` +
+    `</style></head><body><p style="margin:0;font-size:2pt;line-height:2pt;">&nbsp;</p>${rawHtml}</body></html>`;
+
+  let blob;
+  if (mimeParts.length > 0) {
+    const b = '----=_NextPart_58ZY_DOC';
+    const mhtml =
+      `MIME-Version: 1.0\r\n` +
+      `Content-Type: multipart/related; boundary="${b}"\r\n\r\n` +
+      `--${b}\r\n` +
+      `Content-Location: file:///C:/doc/report.htm\r\n` +
+      `Content-Transfer-Encoding: 8bit\r\n` +
+      `Content-Type: text/html; charset="utf-8"\r\n\r\n` +
+      `${docHtml}\r\n\r\n` +
+      mimeParts.join('') +
+      `--${b}--\r\n`;
+    blob = new Blob(['\uFEFF', mhtml], { type: 'application/msword;charset=utf-8' });
+  } else {
+    blob = new Blob(['\uFEFF', docHtml], { type: 'application/msword;charset=utf-8' });
+  }
+
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = `${val('company','XX公司')}${val('year','2026')}-${document.getElementById('reportType')?.value || 'summary'}.doc`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
-  showToast('已导出规范排版 Word 公文（含硬分页与 2x 图表）');
+  showToast('已导出含高清图表与对比照片的 Word 公文！');
 }
 
 function exportJsonBackup() {
