@@ -4,15 +4,37 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1" />
   <meta name="robots" content="noindex,nofollow" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="随手记" />
+  <meta name="theme-color" content="#F6F5F0" id="themeMeta" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%23D97706'/><text x='50%' y='54%' dominant-baseline='central' text-anchor='middle' font-size='56'>📝</text></svg>" />
+  <link rel="apple-touch-icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%23D97706'/><text x='50%' y='54%' dominant-baseline='central' text-anchor='middle' font-size='56'>📝</text></svg>" />
   <title>随手记 · 日常记事本</title>
   <style>
     :root {
       --bg: #F6F5F0;
+      --sticky-bg: rgba(246, 245, 240, 0.92);
       --card: #FFFFFF;
+      --pinned-bg: #FFFDF7;
       --ink: #1C1917;
       --muted: #78716C;
+      --sub: #57534E;
       --accent: #D97706;
       --border: #E7E5E4;
+      --chip-bg: #FFFFFF;
+    }
+    body.dark {
+      --bg: #131316;
+      --sticky-bg: rgba(19, 19, 22, 0.92);
+      --card: #1E1E24;
+      --pinned-bg: #26231B;
+      --ink: #F5F5F4;
+      --muted: #A8A29E;
+      --sub: #D6D3D1;
+      --accent: #F59E0B;
+      --border: #2E2E36;
+      --chip-bg: #27272E;
     }
     * { box-sizing: border-box; }
     html, body {
@@ -25,28 +47,27 @@
       display: flex; justify-content: space-between; align-items: center; gap: 10px;
       flex-wrap: wrap; margin-bottom: 6px;
     }
-    .header h1 { margin: 0; font-size: 22px; letter-spacing: -0.3px; }
+    .header h1 { margin: 0; font-size: 21px; letter-spacing: -0.3px; }
     .pill { font-size: 12px; color: var(--muted); }
     .btn {
-      border: none; border-radius: 999px; padding: 8px 14px; font-size: 13px;
-      font-weight: 600; cursor: pointer; background: var(--ink); color: #fff;
+      border: none; border-radius: 999px; padding: 7px 12px; font-size: 12.5px;
+      font-weight: 600; cursor: pointer; background: var(--ink); color: var(--bg);
       display: inline-flex; align-items: center; gap: 4px;
     }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
     .btn-accent { background: var(--accent); color: #fff; }
-    .btn-ghost { background: #fff; color: var(--ink); border: 1px solid var(--border); }
+    .btn-ghost { background: var(--card); color: var(--ink); border: 1px solid var(--border); }
     .btn-sm { padding: 5px 10px; font-size: 12px; }
 
-    /* 吸顶搜索栏：下滑找记录时也能随时搜索 */
     .sticky-search {
       position: sticky; top: 0; z-index: 20;
-      background: rgba(246, 245, 240, 0.92);
-      backdrop-filter: blur(8px);
-      padding: 8px 0 12px;
+      background: var(--sticky-bg); backdrop-filter: blur(8px);
+      padding: 8px 0 8px;
     }
     .search-bar { position: relative; }
     .search-bar input {
-      width: 100%; padding: 11px 36px 11px 38px; border-radius: 12px;
-      border: 1px solid var(--border); background: #fff; font-size: 15px;
+      width: 100%; padding: 10px 36px 10px 38px; border-radius: 12px;
+      border: 1px solid var(--border); background: var(--card); font-size: 15px;
       color: var(--ink); outline: none; box-shadow: 0 2px 8px rgba(0,0,0,0.03);
     }
     .search-bar input:focus { border-color: var(--accent); }
@@ -60,28 +81,32 @@
       cursor: pointer; display: none; padding: 4px;
     }
 
-    /* 悬浮右下角 "+ 记一条" 按钮：翻再多记录也随时点得到 */
+    .tag-bar { display: flex; gap: 6px; overflow-x: auto; padding: 8px 0 2px; scrollbar-width: none; }
+    .tag-bar::-webkit-scrollbar { display: none; }
+    .tag-chip {
+      flex-shrink: 0; font-size: 12px; padding: 4px 10px; border-radius: 999px;
+      border: 1px solid var(--border); background: var(--chip-bg); color: var(--sub);
+      cursor: pointer;
+    }
+    .tag-chip.on { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+
     .fab {
       position: fixed; right: 18px; bottom: 24px; z-index: 50;
-      border: none; border-radius: 999px;
-      background: var(--accent); color: #fff;
+      border: none; border-radius: 999px; background: var(--accent); color: #fff;
       padding: 13px 20px; font-size: 15px; font-weight: 700;
       box-shadow: 0 8px 22px rgba(217, 119, 6, 0.38);
       cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
-      transition: transform 0.12s;
     }
     .fab:active { transform: scale(0.95); }
 
     .note-card {
       background: var(--card); border: 1px solid var(--border); border-radius: 14px;
       padding: 14px 16px; margin-bottom: 10px; cursor: pointer;
-      transition: transform 0.12s, box-shadow 0.12s;
       box-shadow: 0 2px 8px rgba(0,0,0,0.02);
     }
-    .note-card:hover { box-shadow: 0 6px 16px rgba(0,0,0,0.05); transform: translateY(-1px); }
-    .note-card.pinned { border-color: #FCD34D; background: #FFFDF7; }
+    .note-card.pinned { border-color: #F59E0B; background: var(--pinned-bg); }
     .note-title {
-      font-size: 16px; font-weight: 700; margin: 0 0 4px;
+      font-size: 16px; font-weight: 700; margin: 0 0 5px;
       display: flex; align-items: center; gap: 6px; word-break: break-word;
     }
     .auto-tag {
@@ -89,10 +114,15 @@
       padding: 1px 6px; border-radius: 4px; flex-shrink: 0;
     }
     .note-preview {
-      font-size: 13.5px; color: #57534E; margin: 0;
+      font-size: 13.5px; color: var(--sub); margin: 0;
       display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
       overflow: hidden; word-break: break-word;
     }
+    .todo-row {
+      display: flex; align-items: flex-start; gap: 6px;
+      font-size: 13.5px; color: var(--sub); margin: 4px 0; cursor: pointer;
+    }
+    .todo-row.done span.todo-txt { text-decoration: line-through; opacity: 0.55; }
     .note-foot {
       margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border);
       display: flex; justify-content: space-between; align-items: center;
@@ -107,74 +137,109 @@
 
     .editor-wrap { display: none; }
     .editor-top {
-      display: flex; justify-content: space-between; align-items: center;
-      margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--border);
+      display: flex; justify-content: space-between; align-items: center; gap: 6px;
+      margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--border);
     }
-    .save-status { font-size: 12px; color: #15803D; font-weight: 600; }
+    .editor-tools {
+      display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap;
+    }
+    .save-status { font-size: 12px; color: #16A34A; font-weight: 600; }
     .title-input {
       width: 100%; border: none; background: transparent; outline: none;
       font-size: 21px; font-weight: 700; color: var(--ink); padding: 6px 0;
-      margin-bottom: 8px; font-family: inherit;
+      margin-bottom: 6px; font-family: inherit;
     }
-    .title-input::placeholder { color: #A8A29E; font-weight: 500; font-size: 17px; }
+    .title-input::placeholder { color: #A8A29E; font-weight: 500; font-size: 16px; }
     .content-input {
-      width: 100%; min-height: 62dvh; border: none; background: transparent; outline: none;
+      width: 100%; min-height: 58dvh; border: none; background: transparent; outline: none;
       font-size: 16px; line-height: 1.75; color: var(--ink); resize: none;
       padding: 4px 0; font-family: inherit;
     }
     .content-input::placeholder { color: #A8A29E; }
     mark { background: #FDE68A; color: #92400E; padding: 0 2px; border-radius: 3px; }
-    .empty-box { text-align: center; padding: 60px 20px; color: var(--muted); }
+    .empty-box { text-align: center; padding: 56px 20px; color: var(--muted); }
+
+    .modal-mask {
+      display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.55);
+      z-index: 100; align-items: center; justify-content: center; padding: 16px;
+    }
+    .modal-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+      max-width: 500px; width: 100%; max-height: 80dvh; overflow-y: auto; padding: 18px;
+    }
+
     .toast {
       position: fixed; bottom: 84px; left: 50%; transform: translateX(-50%);
-      background: var(--ink); color: #fff; padding: 8px 16px; border-radius: 999px;
-      font-size: 13px; display: none; z-index: 99;
+      background: #1C1917; color: #fff; padding: 9px 16px; border-radius: 999px;
+      font-size: 13px; display: none; z-index: 99; align-items: center; gap: 10px;
+      box-shadow: 0 6px 20px rgba(0,0,0,0.25); white-space: nowrap;
+    }
+    .undo-btn {
+      background: var(--accent); color: #fff; border: none; border-radius: 999px;
+      padding: 3px 10px; font-size: 12px; font-weight: 700; cursor: pointer;
     }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <!-- 列表页 -->
     <div id="listView">
       <div class="header">
         <div>
           <h1>📝 随手记</h1>
-          <span class="pill" id="countText">共 0 条记录 · 本地实时保存</span>
+          <span class="pill" id="countText">共 0 条 · 本地实时保存</span>
         </div>
-        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-          <button class="btn btn-ghost btn-sm" onclick="exportNotesTxt()">导出TXT</button>
+        <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
+          <button class="btn btn-ghost btn-sm" id="darkBtn" onclick="toggleDark()">🌙</button>
+          <button class="btn btn-ghost btn-sm" id="trashBtn" style="display:none;" onclick="openTrashModal()">🗑️ 回收站</button>
+          <button class="btn btn-ghost btn-sm" id="mailBakBtn" onclick="emailBackupNotes()">📧 邮件备份</button>
+          <button class="btn btn-ghost btn-sm" onclick="exportNotesTxt()">TXT</button>
           <button class="btn btn-ghost btn-sm" onclick="exportBackup()">备份</button>
           <label class="btn btn-ghost btn-sm" style="margin:0;cursor:pointer;">
             恢复 <input type="file" accept=".json" hidden onchange="importBackup(this)" />
           </label>
-          <button class="btn btn-accent btn-sm" onclick="openNewNote()">+ 记一条</button>
         </div>
       </div>
 
       <div class="sticky-search">
         <div class="search-bar">
           <span class="search-icon">🔍</span>
-          <input id="searchInput" placeholder="搜索标题或正文内容..." oninput="onSearchInput(this.value)" />
+          <input id="searchInput" placeholder="搜索标题、正文或 #标签..." oninput="onSearchInput(this.value)" />
           <button class="clear-search" id="clearSearchBtn" onclick="clearSearch()">✕</button>
         </div>
+        <div class="tag-bar" id="tagBar" style="display:none;"></div>
       </div>
 
       <div id="notesList"></div>
-
-      <!-- 悬浮新增按钮：列表再长也永远在右下角 -->
       <button class="fab" onclick="openNewNote()">＋ 记一条</button>
     </div>
 
-    <!-- 编辑页 -->
     <div id="editorView" class="editor-wrap">
       <div class="editor-top">
         <button class="btn btn-ghost btn-sm" onclick="exitEditor()">← 退出（自动保存）</button>
         <span class="save-status" id="saveStatus">● 实时自动保存</span>
         <span class="pill" id="charCount">0 字</span>
       </div>
+      <div class="editor-tools">
+        <button class="btn btn-ghost btn-sm" type="button" onclick="insertAtCursor('☐ ')">☑ 插入待办</button>
+        <button class="btn btn-ghost btn-sm" type="button" onclick="insertTimeStamp()">🕒 插入时间</button>
+        <button class="btn btn-ghost btn-sm" type="button" onclick="insertAtCursor('#')"># 加标签</button>
+      </div>
+      <input id="editTitle" class="title-input" placeholder="输入标题（留空将自动抓取正文前20字作标题）" maxlength="80" />
+      <textarea id="editContent" class="content-input" placeholder="开始记录内容……&#10;支持在文中添加 #工作 #灵感 等标签，或点上方「☑ 插入待办」生成勾选清单。&#10;写完直接退出或左滑返回即可，无需点保存。"></textarea>
+    </div>
+  </div>
 
-      <input id="editTitle" class="title-input" placeholder="输入标题（留空将自动抓取正文前20字作为标题）" maxlength="80" />
-      <textarea id="editContent" class="content-input" placeholder="开始记录内容……&#10;写完直接点左上角「退出」或手机返回即可，无需手动保存。"></textarea>
+  <!-- 7天回收站弹窗 -->
+  <div id="trashModal" class="modal-mask" onclick="if(event.target===this)closeTrashModal()">
+    <div class="modal-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <b>🗑️ 7 天回收站</b>
+        <div style="display:flex;gap:6px;">
+          <button class="btn btn-ghost btn-sm" style="color:#DC2626;" onclick="emptyTrash()">全部清空</button>
+          <button class="btn btn-sm" onclick="closeTrashModal()">关闭</button>
+        </div>
+      </div>
+      <div id="trashList"></div>
     </div>
   </div>
 
@@ -182,52 +247,76 @@
 
   <script>
     const NOTES_KEY = 'zy58_daily_notes_v1';
+    const TRASH_KEY = 'zy58_daily_notes_trash_v1';
+    const DARK_KEY = 'zy58_notes_dark';
+    const EMAIL_KEY = 'zy58_notes_email';
+
     let notes = [];
+    let trash = [];
     let currentId = null;
     let searchQuery = '';
+    let activeTag = '';
+    let displayLimit = 40;
+    let lastDeletedId = null;
 
     function esc(s) {
       return String(s ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
     }
 
-    function showToast(msg) {
+    function showToast(msg, withUndoId = null) {
       const el = document.getElementById('toast');
-      el.textContent = msg; el.style.display = 'block';
-      clearTimeout(el._t); el._t = setTimeout(() => { el.style.display = 'none'; }, 2200);
+      el.innerHTML = withUndoId
+        ? `<span>${esc(msg)}</span><button class="undo-btn" onclick="undoLastDelete()">撤回</button>`
+        : `<span>${esc(msg)}</span>`;
+      el.style.display = 'inline-flex';
+      clearTimeout(el._t);
+      el._t = setTimeout(() => { el.style.display = 'none'; lastDeletedId = null; }, withUndoId ? 5000 : 2200);
     }
 
-    function loadNotes() {
+    function applyDark(isDark) {
+      document.body.classList.toggle('dark', isDark);
+      document.getElementById('darkBtn').textContent = isDark ? '☀️' : '🌙';
+      document.getElementById('themeMeta').content = isDark ? '#131316' : '#F6F5F0';
+    }
+    function toggleDark() {
+      const next = !document.body.classList.contains('dark');
+      localStorage.setItem(DARK_KEY, next ? '1' : '0');
+      applyDark(next);
+    }
+
+    function loadData() {
       try {
-        const raw = localStorage.getItem(NOTES_KEY);
-        notes = raw ? JSON.parse(raw) : [];
+        notes = JSON.parse(localStorage.getItem(NOTES_KEY) || '[]');
         if (!Array.isArray(notes)) notes = [];
       } catch { notes = []; }
+      try {
+        const sevenDaysAgo = Date.now() - 7 * 86400_000;
+        const rawTrash = JSON.parse(localStorage.getItem(TRASH_KEY) || '[]');
+        trash = Array.isArray(rawTrash) ? rawTrash.filter(t => t && t.deletedAt > sevenDaysAgo) : [];
+      } catch { trash = []; }
     }
 
     function persistNotes() {
       try {
         localStorage.setItem(NOTES_KEY, JSON.stringify(notes));
+        localStorage.setItem(TRASH_KEY, JSON.stringify(trash));
       } catch {
-        alert('浏览器本地存储空间已满，请先点「备份」并清理部分旧笔记！');
+        alert('浏览器本地存储空间已满，请先备份并清空回收站/旧笔记！');
       }
     }
 
     function resolveNoteTitle(rawTitle, content) {
       const t = (rawTitle || '').trim();
       if (t) return { title: t.slice(0, 60), autoTitle: false };
-      const firstLine = String(content || '')
-        .split(/\r?\n/)
-        .map(line => line.trim())
-        .find(Boolean) || '';
+      const firstLine = String(content || '').split(/\r?\n/).map(l => l.trim()).find(Boolean) || '';
       if (!firstLine) return { title: '', autoTitle: true };
-      const grabbed = firstLine.length > 20 ? firstLine.slice(0, 20) + '…' : firstLine;
-      return { title: grabbed, autoTitle: true };
+      const cleanLine = firstLine.replace(/^[☐☑]\s*/, '');
+      const grabbed = cleanLine.length > 20 ? cleanLine.slice(0, 20) + '…' : cleanLine;
+      return { title: grabbed || '待办清单', autoTitle: true };
     }
 
     function formatTime(ts) {
-      const d = new Date(ts);
-      const now = new Date();
-      const hm = d.toTimeString().slice(0, 5);
+      const d = new Date(ts), now = new Date(), hm = d.toTimeString().slice(0, 5);
       if (d.toDateString() === now.toDateString()) return `今天 ${hm}`;
       return `${d.getMonth() + 1}-${d.getDate()} ${hm}`;
     }
@@ -235,8 +324,7 @@
     function highlightMatch(rawText, query) {
       const q = (query || '').trim();
       if (!q) return esc(rawText);
-      const lowerText = rawText.toLowerCase();
-      const lowerQ = q.toLowerCase();
+      const lowerText = rawText.toLowerCase(), lowerQ = q.toLowerCase();
       let out = '', idx = 0;
       while (true) {
         const found = lowerText.indexOf(lowerQ, idx);
@@ -248,40 +336,94 @@
       return out;
     }
 
+    function extractAllTags() {
+      const freq = {};
+      const re = /#([A-Za-z0-9_\u4e00-\u9fa5]{1,16})/g;
+      for (const n of notes) {
+        const seen = new Set();
+        const txt = `${n.title || ''} ${n.content || ''}`;
+        let m;
+        while ((m = re.exec(txt)) !== null) seen.add('#' + m[1]);
+        for (const tag of seen) freq[tag] = (freq[tag] || 0) + 1;
+      }
+      return Object.entries(freq).sort((a, b) => b[1] - a[1]);
+    }
+
+    function renderCardBody(note) {
+      const lines = String(note.content || '').split(/\r?\n/);
+      const todoIndices = [];
+      lines.forEach((ln, idx) => {
+        if (/^[☐☑]\s*/.test(ln.trim())) todoIndices.push(idx);
+      });
+      if (todoIndices.length > 0) {
+        return todoIndices.slice(0, 4).map(lineIdx => {
+          const t = lines[lineIdx].trim();
+          const done = t.startsWith('☑');
+          const txt = t.replace(/^[☐☑]\s*/, '');
+          return `
+            <div class="todo-row ${done ? 'done' : ''}" onclick="event.stopPropagation();toggleTodoLine('${esc(note.id)}', ${lineIdx})">
+              <span>${done ? '☑' : '☐'}</span>
+              <span class="todo-txt">${highlightMatch(txt || '空白待办', searchQuery)}</span>
+            </div>`;
+        }).join('') + (todoIndices.length > 4 ? `<div class="pill" style="font-size:11px;">还有 ${todoIndices.length - 4} 项待办...</div>` : '');
+      }
+      return `<p class="note-preview">${highlightMatch(note.content || '（空内容）', searchQuery)}</p>`;
+    }
+
     function renderList() {
+      const tb = document.getElementById('trashBtn');
+      if (trash.length > 0) {
+        tb.style.display = 'inline-flex';
+        tb.textContent = `🗑️ 回收站(${trash.length})`;
+      } else {
+        tb.style.display = 'none';
+      }
+
+      const tags = extractAllTags();
+      const tagBar = document.getElementById('tagBar');
+      if (tags.length > 0) {
+        tagBar.style.display = 'flex';
+        tagBar.innerHTML = `<span class="tag-chip ${activeTag === '' ? 'on' : ''}" onclick="selectTag('')">全部</span>` +
+          tags.map(([t, c]) => `<span class="tag-chip ${activeTag === t ? 'on' : ''}" onclick="selectTag('${esc(t)}')">${esc(t)} (${c})</span>`).join('');
+      } else {
+        tagBar.style.display = 'none';
+        activeTag = '';
+      }
+
       const q = searchQuery.trim().toLowerCase();
       const sorted = [...notes].sort((a, b) => {
         if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
         return b.updatedAt - a.updatedAt;
       });
 
-      const filtered = q
-        ? sorted.filter(n =>
-            (n.title || '').toLowerCase().includes(q) ||
-            (n.content || '').toLowerCase().includes(q)
-          )
-        : sorted;
+      const filtered = sorted.filter(n => {
+        const hay = `${n.title || ''}\n${n.content || ''}`;
+        if (activeTag && !hay.includes(activeTag)) return false;
+        if (q && !hay.toLowerCase().includes(q)) return false;
+        return true;
+      });
 
-      document.getElementById('countText').textContent = q
-        ? `搜到 ${filtered.length} / ${notes.length} 条记录`
-        : `共 ${notes.length} 条记录 · 本地实时保存`;
+      document.getElementById('countText').textContent = (q || activeTag)
+        ? `筛选出 ${filtered.length} / ${notes.length} 条`
+        : `共 ${notes.length} 条 · 本地实时保存`;
 
       const container = document.getElementById('notesList');
       if (!filtered.length) {
         container.innerHTML = notes.length
-          ? `<div class="empty-box">未找到包含「${esc(searchQuery)}」的标题或内容</div>`
+          ? `<div class="empty-box">未找到匹配的笔记</div>`
           : `<div class="empty-box"><div style="font-size:32px;margin-bottom:8px;">🗒️</div>还没有任何记录，点击右下角「＋ 记一条」开始吧！<br><span style="font-size:12px;">写完直接退出即可，没填标题会自动截取内容作标题。</span></div>`;
         return;
       }
 
-      container.innerHTML = filtered.map(n => `
+      const slice = filtered.slice(0, displayLimit);
+      container.innerHTML = slice.map(n => `
         <div class="note-card ${n.pinned ? 'pinned' : ''}" onclick="openNote('${esc(n.id)}')">
           <div class="note-title">
             ${n.pinned ? '<span>📌</span>' : ''}
             <span>${highlightMatch(n.title || '无标题笔记', searchQuery)}</span>
             ${n.autoTitle ? '<span class="auto-tag">自动标题</span>' : ''}
           </div>
-          <p class="note-preview">${highlightMatch(n.content || '（空内容）', searchQuery)}</p>
+          ${renderCardBody(n)}
           <div class="note-foot" onclick="event.stopPropagation()">
             <span>${formatTime(n.updatedAt)}</span>
             <div class="note-actions">
@@ -291,11 +433,19 @@
             </div>
           </div>
         </div>
-      `).join('');
+      `).join('') + (filtered.length > displayLimit
+        ? `<button class="btn btn-ghost" style="width:100%;justify-content:center;margin-top:8px;" onclick="displayLimit+=40;renderList();">显示更多（剩余 ${filtered.length - displayLimit} 条）</button>`
+        : '');
+    }
+
+    function selectTag(t) {
+      activeTag = activeTag === t ? '' : t;
+      displayLimit = 40;
+      renderList();
     }
 
     function onSearchInput(val) {
-      searchQuery = val;
+      searchQuery = val; displayLimit = 40;
       document.getElementById('clearSearchBtn').style.display = val ? 'block' : 'none';
       renderList();
     }
@@ -305,18 +455,29 @@
       onSearchInput('');
     }
 
+    function toggleTodoLine(id, lineIdx) {
+      const n = notes.find(x => x.id === id);
+      if (!n) return;
+      const lines = String(n.content || '').split(/\r?\n/);
+      if (lines[lineIdx] === undefined) return;
+      const cur = lines[lineIdx];
+      lines[lineIdx] = cur.trimStart().startsWith('☑')
+        ? cur.replace('☑', '☐')
+        : cur.replace('☐', '☑');
+      n.content = lines.join('\n');
+      n.updatedAt = Date.now();
+      persistNotes(); renderList();
+    }
+
     function saveCurrentFromInputs() {
-      if (!currentId) return;
+      if (!currentId) return false;
       const rawTitle = document.getElementById('editTitle').value;
       const content = document.getElementById('editContent').value;
       const hasAnyText = rawTitle.trim() !== '' || content.trim() !== '';
       const idx = notes.findIndex(n => n.id === currentId);
 
       if (!hasAnyText) {
-        if (idx !== -1) {
-          notes.splice(idx, 1);
-          persistNotes();
-        }
+        if (idx !== -1) { notes.splice(idx, 1); persistNotes(); }
         return false;
       }
 
@@ -345,7 +506,7 @@
 
     function openNewNote() {
       const id = 'n_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
-      openEditorUi({ id, title: '', autoTitle: true, content: '' });
+      openEditorUi({ id, title: '', autoTitle: true, content: activeTag ? `${activeTag} ` : '' });
     }
 
     function openNote(id) {
@@ -368,16 +529,37 @@
       else closeEditorToList();
     }
 
-    window.addEventListener('hashchange', () => {
+    // 关键修复：同时监听 popstate 和 hashchange，完美兼容 iOS Safari / 安卓手势左滑返回
+    const handleBackNav = () => {
       if (location.hash !== '#edit' && currentId) closeEditorToList();
-    });
+    };
+    window.addEventListener('popstate', handleBackNav);
+    window.addEventListener('hashchange', handleBackNav);
     window.addEventListener('pagehide', saveCurrentFromInputs);
     window.addEventListener('beforeunload', saveCurrentFromInputs);
 
+    function insertAtCursor(snippet) {
+      const el = document.getElementById('editContent');
+      const start = el.selectionStart ?? el.value.length;
+      const end = el.selectionEnd ?? el.value.length;
+      const needNewLine = snippet === '☐ ' && start > 0 && el.value[start - 1] !== '\n';
+      const ins = (needNewLine ? '\n' : '') + snippet;
+      el.value = el.value.slice(0, start) + ins + el.value.slice(end);
+      const pos = start + ins.length;
+      el.focus();
+      el.setSelectionRange(pos, pos);
+      el.dispatchEvent(new Event('input'));
+    }
+
+    function insertTimeStamp() {
+      const d = new Date();
+      const stamp = `[${d.getMonth() + 1}-${d.getDate()} ${d.toTimeString().slice(0, 5)}] `;
+      insertAtCursor(stamp);
+    }
+
     ['editTitle', 'editContent'].forEach(id => {
       document.getElementById(id).addEventListener('input', () => {
-        const len = document.getElementById('editContent').value.length;
-        document.getElementById('charCount').textContent = `${len} 字`;
+        document.getElementById('charCount').textContent = `${document.getElementById('editContent').value.length} 字`;
         document.getElementById('saveStatus').textContent = '● 正在保存...';
         saveCurrentFromInputs();
         clearTimeout(window._stTimer);
@@ -397,23 +579,93 @@
     async function copyNote(id) {
       const n = notes.find(x => x.id === id);
       if (!n) return;
-      const text = n.autoTitle ? n.content : `${n.title}\n${n.content}`;
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(n.autoTitle ? n.content : `${n.title}\n${n.content}`);
       showToast('已复制内容');
     }
 
+    // 移入 7 天回收站 + 5 秒撤回提示（不弹烦人的 confirm）
     function deleteNote(id) {
-      if (!confirm('确认删除这条笔记？')) return;
-      notes = notes.filter(x => x.id !== id);
+      const idx = notes.findIndex(x => x.id === id);
+      if (idx === -1) return;
+      const [removed] = notes.splice(idx, 1);
+      trash.unshift({ ...removed, deletedAt: Date.now() });
+      lastDeletedId = removed.id;
       persistNotes(); renderList();
-      showToast('已删除');
+      showToast('已移入 7 天回收站', removed.id);
+    }
+
+    function undoLastDelete() {
+      if (!lastDeletedId) return;
+      restoreFromTrash(lastDeletedId);
+      lastDeletedId = null;
+      document.getElementById('toast').style.display = 'none';
+    }
+
+    function restoreFromTrash(id) {
+      const idx = trash.findIndex(x => x.id === id);
+      if (idx === -1) return;
+      const [item] = trash.splice(idx, 1);
+      delete item.deletedAt;
+      notes.unshift(item);
+      persistNotes(); renderList();
+      if (document.getElementById('trashModal').style.display === 'flex') renderTrashModal();
+      showToast('已恢复笔记');
+    }
+
+    function openTrashModal() {
+      renderTrashModal();
+      document.getElementById('trashModal').style.display = 'flex';
+    }
+    function closeTrashModal() {
+      document.getElementById('trashModal').style.display = 'none';
+    }
+    function renderTrashModal() {
+      const box = document.getElementById('trashList');
+      if (!trash.length) {
+        box.innerHTML = '<div class="pill" style="text-align:center;padding:20px;">回收站是空的</div>';
+        return;
+      }
+      box.innerHTML = trash.map(t => `
+        <div style="padding:10px 0;border-bottom:1px dashed var(--border);display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <div style="min-width:0;">
+            <div style="font-weight:700;font-size:14px;">${esc(t.title || '无标题')}</div>
+            <div class="pill" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(t.content || '')}</div>
+          </div>
+          <button class="btn btn-sm" onclick="restoreFromTrash('${esc(t.id)}')">恢复</button>
+        </div>
+      `).join('');
+    }
+    function emptyTrash() {
+      if (!confirm('彻底清空回收站？清空后不可恢复。')) return;
+      trash = []; persistNotes(); renderTrashModal(); renderList();
+    }
+
+    async function emailBackupNotes() {
+      if (!notes.length) return showToast('当前没有笔记可备份');
+      const savedEmail = localStorage.getItem(EMAIL_KEY) || '';
+      const email = (prompt('输入接收备份的私人邮箱（由 mail.58zy.vip 发送，服务器不保留数据）：', savedEmail) || '').trim();
+      if (!email) return;
+      localStorage.setItem(EMAIL_KEY, email);
+      const btn = document.getElementById('mailBakBtn');
+      btn.disabled = true; btn.textContent = '发送中...';
+      try {
+        const res = await fetch('/api/notes/backup', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ email, notes })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || '发送失败');
+        showToast(`✅ 已将 ${data.count} 条笔记发送至 ${email}`);
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        btn.disabled = false; btn.textContent = '📧 邮件备份';
+      }
     }
 
     function exportNotesTxt() {
       if (!notes.length) return showToast('暂无记录可导出');
-      const txt = notes.map(n =>
-        `【${n.title}】（${formatTime(n.updatedAt)}）\n${n.content}\n${'-'.repeat(30)}`
-      ).join('\n\n');
+      const txt = notes.map(n => `【${n.title}】（${formatTime(n.updatedAt)}）\n${n.content}\n${'-'.repeat(30)}`).join('\n\n');
       const blob = new Blob(['\uFEFF' + txt], { type: 'text/plain;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -441,9 +693,7 @@
           const existIds = new Set(notes.map(x => x.id));
           let added = 0;
           for (const item of arr) {
-            if (item && item.id && !existIds.has(item.id)) {
-              notes.push(item); added++;
-            }
+            if (item && item.id && !existIds.has(item.id)) { notes.push(item); added++; }
           }
           persistNotes(); renderList();
           showToast(`成功合并恢复 ${added} 条笔记！`);
@@ -453,7 +703,8 @@
       input.value = '';
     }
 
-    loadNotes();
+    loadData();
+    applyDark(localStorage.getItem(DARK_KEY) === '1');
     if (location.hash === '#edit') history.replaceState(null, '', location.pathname);
     renderList();
   </script>
