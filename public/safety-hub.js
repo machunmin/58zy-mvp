@@ -1,5 +1,6 @@
-// 氯碱安环合规中枢台 V4.0 扩展模块（100% 纯浏览器 localStorage，零数据上传）
+// 氯碱安环合规中枢台 V4.1 扩展模块（100% 纯浏览器 localStorage，零数据上传）
 const HUB_STORAGE_KEY = 'zy58_safety_hub_v4';
+const MAX_LOGS = 1500;
 
 const DEFAULT_FEE_ITEMS = [
   { name: '安全设施设备更新（报警/联锁/防腐）', spent: '', nextBudget: '' },
@@ -81,6 +82,9 @@ function createDefaultHub() {
 }
 
 let hubData = createDefaultHub();
+let logFilterCat = '全部';
+let logSearchKw = '';
+let logDisplayLimit = 30;
 
 function loadHubData() {
   try {
@@ -92,7 +96,18 @@ function loadHubData() {
 }
 
 function saveHubData() {
-  try { localStorage.setItem(HUB_STORAGE_KEY, JSON.stringify(hubData)); } catch {}
+  try {
+    localStorage.setItem(HUB_STORAGE_KEY, JSON.stringify(hubData));
+    return true;
+  } catch (err) {
+    alert('⚠️ 浏览器本地存储空间已满（通常限 5MB），本次修改未保存！\n请立即点击顶部「导出备份」与「导出快记 CSV」，并清理部分大型图片或旧记录。');
+    return false;
+  }
+}
+
+function estimateLogsKb() {
+  const bytes = new Blob([JSON.stringify(hubData.logs || [])]).size;
+  return (bytes / 1024).toFixed(1);
 }
 
 function switchSafetyView(viewId) {
@@ -120,9 +135,7 @@ function syncReconFromForm() {
     accidents: document.getElementById('accidents')?.value || ''
   };
   for (const r of hubData.recon) {
-    if (r.key && map[r.key] !== undefined && map[r.key] !== '') {
-      r.internal = map[r.key];
-    }
+    if (r.key && map[r.key] !== undefined && map[r.key] !== '') r.internal = map[r.key];
   }
   saveHubData();
   renderAuditView();
@@ -153,10 +166,7 @@ function renderAuditView() {
     return `
       <tr>
         <td style="text-align:left;font-weight:600;">${esc(r.label)}</td>
-        <td>${cell('internal')}</td>
-        <td>${cell('doubleCtrl')}</td>
-        <td>${cell('finance')}</td>
-        <td>${cell('reported')}</td>
+        <td>${cell('internal')}</td><td>${cell('doubleCtrl')}</td><td>${cell('finance')}</td><td>${cell('reported')}</td>
         <td id="recon-st-${i}" class="${st.cls}">${st.text}</td>
       </tr>`;
   }).join('');
@@ -170,11 +180,9 @@ function renderAuditView() {
     if (t !== null && t < 4) gaps.push(`技术缺${4 - t}次`);
     if (o !== null && o < 52) gaps.push(`操作缺${52 - o}次`);
     const filledAny = h !== null || t !== null || o !== null;
-    const st = !filledAny
-      ? '<span class="status-idle">待录实有次数</span>'
-      : gaps.length
-        ? `<span class="status-bad">⚠️ ${gaps.join('、')}</span>`
-        : '<span class="status-ok">✅ 频次达标</span>';
+    const st = !filledAny ? '<span class="status-idle">待录实有次数</span>'
+      : gaps.length ? `<span class="status-bad">⚠️ ${gaps.join('、')}</span>`
+      : '<span class="status-ok">✅ 频次达标</span>';
     return `
       <tr>
         <td><input value="${esc(b.name)}" oninput="hubData.baobao[${i}].name=this.value;saveHubData();" /></td>
@@ -219,7 +227,6 @@ function renderAuditView() {
     <div class="redline-banner">
       ⚠️ <b>反倒查红线声明：</b>本模块仅用于「账账核对」与「缺项催办提醒」，<b>绝不提供任何补签或伪造模板化履职记录的功能</b>。所有数据仅保存在本机浏览器。
     </div>
-
     <div class="hub-card">
       <div class="hub-title">
         <span>⚖️ 一、“四账一致”交叉核对表</span>
@@ -232,7 +239,6 @@ function renderAuditView() {
         </table>
       </div>
     </div>
-
     <div class="hub-card">
       <div class="hub-title">
         <span>🏭 二、重大危险源三类包保履职频次核算（联动《包保评估报告》）</span>
@@ -246,7 +252,6 @@ function renderAuditView() {
         </table>
       </div>
     </div>
-
     <div class="hub-card">
       <div class="hub-title">
         <span>🔗 三、重大隐患闭环“五要素证据链”自检</span>
@@ -259,7 +264,6 @@ function renderAuditView() {
         </table>
       </div>
     </div>
-
     <div class="hub-card">
       <div class="hub-title">
         <span>💰 四、安全费用 7 大科目核算与明年预算（联动《费用与预算报告》）</span>
@@ -289,33 +293,71 @@ function updateFeeTotals() {
 }
 
 // ==========================================================
-// 视图 3：日常快记（涉氯/涉氢异常未遂 + 票证抽查双层留痕）
+// 视图 3：日常快记（1500 条容量 + 筛选搜索 + 导出 CSV + 防丢预警）
 // ==========================================================
-function renderLogView() {
-  const box = document.getElementById('view-log');
-  if (!box) return;
-  const today = new Date().toISOString().slice(0, 10);
-  const listHtml = hubData.logs.map((l, i) => {
+function getFilteredLogsWithIndex() {
+  const kw = logSearchKw.trim().toLowerCase();
+  const res = [];
+  for (let i = 0; i < hubData.logs.length; i++) {
+    const l = hubData.logs[i];
+    if (logFilterCat !== '全部' && l.cat !== logFilterCat) continue;
+    if (kw && !`${l.date} ${l.area} ${l.desc} ${l.action}`.toLowerCase().includes(kw)) continue;
+    res.push({ l, idx: i });
+  }
+  return res;
+}
+
+function buildLogListHtml() {
+  const matched = getFilteredLogsWithIndex();
+  if (!matched.length) {
+    return '<div class="muted" style="text-align:center;padding:24px 0;">暂无符合条件的记录。平时记下一笔报警误报、气化器压力波动或票证抽查，年底就不用凭记忆瞎编了！</div>';
+  }
+  const slice = matched.slice(0, logDisplayLimit);
+  const itemsHtml = slice.map(({ l, idx }) => {
     const cls = l.cat === '异常未遂' ? 'abnormal' : l.cat === '票证抽查' ? 'permit' : '';
     return `
       <div class="log-item ${cls}">
         <div class="row" style="justify-content:space-between;">
           <span><b>[${esc(l.cat)}]</b> ${esc(l.date)} · ${esc(l.area || '未填部位')}</span>
           <span class="row">
-            <button class="btn btn-ghost btn-sm" onclick="pushLogToRealCase(${i})">⤵️ 送入年终实事</button>
-            <button class="btn btn-ghost btn-sm" onclick="hubData.logs.splice(${i},1);saveHubData();renderLogView();">✕</button>
+            <button class="btn btn-ghost btn-sm" onclick="pushLogToRealCase(${idx})">⤵️ 送入年终实事</button>
+            <button class="btn btn-ghost btn-sm" onclick="deleteHubLog(${idx})">✕</button>
           </span>
         </div>
         <div style="margin-top:4px;"><b>经过/问题：</b>${esc(l.desc)}</div>
         ${l.action ? `<div class="muted" style="margin-top:2px;"><b>处置与验证：</b>${esc(l.action)}</div>` : ''}
       </div>`;
-  }).join('') || '<div class="muted" style="text-align:center;padding:24px 0;">暂无快记。平时记下一笔报警误报、气化器压力波动或票证抽查，年底就不用凭记忆瞎编了！</div>';
+  }).join('');
+
+  const moreBtn = matched.length > logDisplayLimit
+    ? `<button class="btn btn-ghost" style="width:100%;margin-top:6px;" onclick="logDisplayLimit+=50;updateLogListOnly();">展开更多（剩余 ${matched.length - logDisplayLimit} 条）</button>`
+    : '';
+  return itemsHtml + moreBtn;
+}
+
+function updateLogListOnly() {
+  const el = document.getElementById('hubLogListBox');
+  if (el) el.innerHTML = buildLogListHtml();
+}
+
+function renderLogView() {
+  const box = document.getElementById('view-log');
+  if (!box) return;
+  const today = new Date().toISOString().slice(0, 10);
+  const cats = ['全部', '异常未遂', '票证抽查', '承包商违章', '日常巡查'];
+  const count = hubData.logs.length;
+  const warnTag = count >= MAX_LOGS - 100
+    ? `<span class="calc-error">⚠️ 容量接近上限 (${count}/${MAX_LOGS})，建议导出备份</span>`
+    : `<span class="calc-badge">已记 ${count} / ${MAX_LOGS} 条 · 约 ${estimateLogsKb()} KB</span>`;
 
   box.innerHTML = `
     <div class="hub-card">
       <div class="hub-title">
         <span>⏱️ 新增日常快记（纯本地保存）</span>
-        <button class="btn btn-dark btn-sm" onclick="copyWeeklyBrief()">📋 一键生成周报/月报通报</button>
+        <span class="row">
+          <button class="btn btn-sm" onclick="exportLogsCsv()">📊 导出快记 CSV/Excel</button>
+          <button class="btn btn-dark btn-sm" onclick="copyWeeklyBrief()">📋 复制周报通报</button>
+        </span>
       </div>
       <div class="grid-3">
         <div><label>日期</label><input type="date" id="logDate" value="${today}" /></div>
@@ -338,24 +380,65 @@ function renderLogView() {
     </div>
 
     <div class="hub-card">
-      <div class="hub-title"><span>📚 已留痕记录（共 ${hubData.logs.length} 条）</span></div>
-      ${listHtml}
+      <div class="hub-title">
+        <span>📚 历史留痕记录</span>
+        ${warnTag}
+      </div>
+      <div class="row" style="margin-bottom:8px;">
+        <div class="chips" style="margin:0;">
+          ${cats.map(c => `<span class="chip ${logFilterCat === c ? 'on' : ''}" onclick="logFilterCat='${c}';logDisplayLimit=30;renderLogView();">${c}</span>`).join('')}
+        </div>
+      </div>
+      <input id="logSearchInput" placeholder="🔎 按日期、车间、介质或关键词检索（如：氯气、6月、动火）..." value="${esc(logSearchKw)}" style="margin-bottom:10px;" oninput="logSearchKw=this.value;logDisplayLimit=30;updateLogListOnly();" />
+      <div id="hubLogListBox">${buildLogListHtml()}</div>
     </div>
   `;
 }
 
 function addHubLog() {
+  if (hubData.logs.length >= MAX_LOGS) {
+    alert(`已存满 ${MAX_LOGS} 条日常快记！为防数据丢失，系统不会自动覆盖。\n请先点击「导出快记 CSV/Excel」或顶部「导出备份」留存后，再删除部分旧记录。`);
+    return;
+  }
   const date = document.getElementById('logDate').value;
   const cat = document.getElementById('logCat').value;
   const area = document.getElementById('logArea').value.trim();
   const desc = document.getElementById('logDesc').value.trim();
   const action = document.getElementById('logAction').value.trim();
   if (!desc) return showToast('请填写异常现象或检查问题');
+
   hubData.logs.unshift({ date, cat, area, desc, action });
-  if (hubData.logs.length > 200) hubData.logs.pop();
+  if (saveHubData()) {
+    renderLogView();
+    showToast(`已记入留痕（共 ${hubData.logs.length} / ${MAX_LOGS} 条）`);
+  } else {
+    hubData.logs.shift();
+  }
+}
+
+function deleteHubLog(idx) {
+  if (!confirm('确认删除这条日常快记？')) return;
+  hubData.logs.splice(idx, 1);
   saveHubData();
   renderLogView();
-  showToast('已记入本地安全工作留痕！');
+}
+
+function exportLogsCsv() {
+  if (!hubData.logs.length) return showToast('暂无快记可导出');
+  const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const rows = [['日期', '类别', '分厂/关键点位', '异常现象/发现问题', '现场处置与验证结果']];
+  for (const l of hubData.logs) {
+    rows.push([l.date, l.cat, l.area || '', l.desc, l.action || '']);
+  }
+  const csv = '\uFEFF' + rows.map(r => r.map(cell).join(',')).join('\r\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${val('company', '安环')}-日常安全快记(${hubData.logs.length}条).csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  showToast(`✅ 已导出 ${hubData.logs.length} 条快记为 Excel/CSV`);
 }
 
 function pushLogToRealCase(idx) {
@@ -368,10 +451,10 @@ function pushLogToRealCase(idx) {
 }
 
 async function copyWeeklyBrief() {
-  if (!hubData.logs.length) return showToast('暂无记录可生成通报');
-  const recent = hubData.logs.slice(0, 15);
-  const text = `【安环工作周报/检查通报】\n统计记录：共 ${recent.length} 条\n` +
-    recent.map((l, i) => `${i + 1}. [${l.cat}] ${l.date} ${l.area}：${l.desc}${l.action ? `｜处置：${l.action}` : ''}`).join('\n');
+  const list = getFilteredLogsWithIndex().slice(0, 20).map(x => x.l);
+  if (!list.length) return showToast('当前筛选下暂无记录可生成通报');
+  const text = `【安环工作周报/检查通报】\n统计记录：共 ${list.length} 条\n` +
+    list.map((l, i) => `${i + 1}. [${l.cat}] ${l.date} ${l.area}：${l.desc}${l.action ? `｜处置：${l.action}` : ''}`).join('\n');
   await navigator.clipboard.writeText(text);
   showToast('✅ 已复制周报通报，可直接发进工作群！');
 }
