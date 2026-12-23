@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1" />
+  <meta name="robots" content="noindex,nofollow" />
+  <title>拍小票报销台 · 58ZY</title>
+  <style>
+    :root {
+      --bg: #F8FAFC;
+      --card: #FFFFFF;
+      --ink: #0F172A;
+      --muted: #64748B;
+      --accent: #2563EB;
+      --border: #E2E8F0;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; background: var(--bg); color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      line-height: 1.5; font-size: 13.5px;
+    }
+    .wrap { max-width: 640px; margin: 0 auto; padding: 16px 14px 80px; }
+    .header {
+      display: flex; justify-content: space-between; align-items: center;
+      margin-bottom: 14px;
+    }
+    .header h1 { margin: 0; font-size: 20px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+      padding: 16px; margin-bottom: 12px; box-shadow: 0 1px 6px rgba(0,0,0,0.02);
+    }
+    .row { display: flex; gap: 8px; align-items: center; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    label { display: block; font-size: 11.5px; color: var(--muted); margin: 6px 0 2px; }
+    input, select {
+      width: 100%; padding: 7px 9px; border: 1px solid var(--border);
+      border-radius: 6px; font-size: 13px; color: var(--ink); outline: none; background: #fff;
+    }
+    input:focus, select:focus { border-color: var(--accent); }
+    .btn {
+      border: none; border-radius: 999px; padding: 8px 14px; font-size: 13px;
+      font-weight: 600; cursor: pointer; background: var(--accent); color: #fff;
+      display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+      text-decoration: none;
+    }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-dark { background: #0F172A; }
+    .btn-ghost { background: #fff; color: var(--ink); border: 1px solid var(--border); }
+    .btn-sm { padding: 5px 10px; font-size: 12px; }
+
+    .stat-banner {
+      background: linear-gradient(135deg, #EFF6FF, #DBEAFE);
+      border: 1px solid #BFDBFE; border-radius: 12px; padding: 14px 16px;
+      margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center;
+    }
+    .bill-item {
+      padding: 10px 0; border-bottom: 1px dashed var(--border);
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    }
+    .bill-item:last-child { border-bottom: none; }
+    .tag {
+      font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 4px;
+      background: #F1F5F9; color: #475569;
+    }
+    .toast {
+      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+      background: #0F172A; color: #fff; padding: 8px 16px; border-radius: 999px;
+      font-size: 13px; display: none; z-index: 99;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="header">
+      <div>
+        <h1>🧾 拍小票报销台</h1>
+        <div style="font-size:11px;color:var(--muted);margin-top:2px;">Gemini OCR 自动提取 · 本地记账不上传</div>
+      </div>
+      <a class="btn btn-ghost btn-sm" href="/my">← 回桌面</a>
+    </div>
+
+    <!-- 统计看板与导出 -->
+    <div class="stat-banner">
+      <div>
+        <div style="font-size:11px;color:#1E40AF;">待报销总金额</div>
+        <div style="font-size:24px;font-weight:700;color:#1D4ED8;" id="totalAmount">¥0.00</div>
+      </div>
+      <div style="text-align:right;">
+        <div style="font-size:11px;color:#1E40AF;" id="totalCount">共 0 张票据</div>
+        <button class="btn btn-dark btn-sm" style="margin-top:4px;" onclick="exportBillsCsv()">📊 导出报销表格 (.csv)</button>
+      </div>
+    </div>
+
+    <!-- 拍照识别与手工录入区 -->
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <b>📷 拍照自动录入</b>
+        <span style="font-size:11px;color:var(--muted);">支持打车票/高铁票/餐饮/发票</span>
+      </div>
+      <label class="btn" style="width:100%;margin:0;cursor:pointer;" id="scanBtn">
+        📷 拍照 / 选择发票小票图片识别
+        <input type="file" accept="image/*" hidden onchange="scanBillImage(this)" />
+      </label>
+
+      <div style="margin-top:14px;border-top:1px dashed var(--border);padding-top:10px;">
+        <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">手动核对 / 补记一条：</div>
+        <div class="grid-2">
+          <div><label>消费日期</label><input type="date" id="bDate" /></div>
+          <div><label>金额（元）</label><input type="number" step="0.01" id="bAmount" placeholder="0.00" /></div>
+        </div>
+        <div class="grid-2">
+          <div><label>商户 / 开票项目</label><input id="bMerchant" placeholder="如：滴滴打车、工作餐" /></div>
+          <div>
+            <label>费用分类</label>
+            <select id="bCategory">
+              <option value="交通差旅">交通差旅</option>
+              <option value="餐饮客饭">餐饮客饭</option>
+              <option value="办公劳保">办公劳保</option>
+              <option value="住宿酒店">住宿酒店</option>
+              <option value="其它">其它</option>
+            </select>
+          </div>
+        </div>
+        <div><label>发票号 / 订单号（选填）</label><input id="bInvoiceNo" placeholder="选填，方便对账" /></div>
+        <button class="btn btn-ghost" style="width:100%;margin-top:10px;" onclick="saveSingleBill()">＋ 添加到报销列表</button>
+      </div>
+    </div>
+
+    <!-- 列表区 -->
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <b>📋 待报销明细清单</b>
+        <button class="btn btn-ghost btn-sm" style="color:#DC2626;" onclick="clearAllBills()">清空全部</button>
+      </div>
+      <div id="billList"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const BILLS_KEY = 'zy58_bills_v1';
+    let bills = [];
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+    }
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg; el.style.display = 'block';
+      clearTimeout(el._t); el._t = setTimeout(() => { el.style.display = 'none'; }, 2400);
+    }
+
+    function loadBills() {
+      try {
+        bills = JSON.parse(localStorage.getItem(BILLS_KEY) || '[]');
+        if (!Array.isArray(bills)) bills = [];
+      } catch { bills = []; }
+    }
+    function saveBills() {
+      try { localStorage.setItem(BILLS_KEY, JSON.stringify(bills)); } catch {}
+    }
+
+    function renderBills() {
+      const total = bills.reduce((s, b) => s + (Number(b.amount) || 0), 0);
+      document.getElementById('totalAmount').textContent = `¥${total.toFixed(2)}`;
+      document.getElementById('totalCount').textContent = `共 ${bills.length} 张票据`;
+
+      const listEl = document.getElementById('billList');
+      if (!bills.length) {
+        listEl.innerHTML = '<div style="text-align:center;padding:24px 0;color:var(--muted);">暂无报销票据，拍一张试试！</div>';
+        return;
+      }
+
+      listEl.innerHTML = bills.map((b, idx) => `
+        <div class="bill-item">
+          <div>
+            <div style="font-weight:700;font-size:14px;">
+              ${esc(b.merchant)} <span class="tag">${esc(b.category)}</span>
+            </div>
+            <div style="font-size:11.5px;color:var(--muted);margin-top:2px;">
+              ${esc(b.date)}${b.invoiceNo ? ` · 发票号: ${esc(b.invoiceNo)}` : ''}
+            </div>
+          </div>
+          <div class="row">
+            <b style="font-size:15px;color:#1D4ED8;">¥${Number(b.amount).toFixed(2)}</b>
+            <button class="btn btn-ghost btn-sm" style="color:var(--muted);padding:2px 6px;" onclick="deleteBill(${idx})">✕</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function compressImage(file, maxW = 900) {
+      return new Promise((resolve, reject) => {
+        const objUrl = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+          const scale = Math.min(1, maxW / img.width);
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          URL.revokeObjectURL(objUrl);
+          resolve(canvas.toDataURL('image/jpeg', 0.72));
+        };
+        img.onerror = () => { URL.revokeObjectURL(objUrl); reject(new Error('图片读取失败')); };
+        img.src = objUrl;
+      });
+    }
+
+    async function scanBillImage(input) {
+      if (!input.files?.[0]) return;
+      showToast('📷 Gemini 正在识别发票关键信息...');
+      try {
+        const image = await compressImage(input.files[0], 900);
+        const res = await fetch('/api/bill/ocr', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ image })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || '识别失败');
+
+        const inv = data.invoice;
+        document.getElementById('bDate').value = inv.date || new Date().toISOString().slice(0, 10);
+        document.getElementById('bAmount').value = inv.amount || '';
+        document.getElementById('bMerchant').value = inv.merchant || '';
+        document.getElementById('bCategory').value = inv.category || '其它';
+        document.getElementById('bInvoiceNo').value = inv.invoiceNo || '';
+
+        showToast(`✨ 识别成功：¥${inv.amount}（${inv.merchant}），核对后点添加`);
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        input.value = '';
+      }
+    }
+
+    function saveSingleBill() {
+      const date = document.getElementById('bDate').value || new Date().toISOString().slice(0, 10);
+      const amount = parseFloat(document.getElementById('bAmount').value);
+      const merchant = document.getElementById('bMerchant').value.trim() || '零星消费';
+      const category = document.getElementById('bCategory').value;
+      const invoiceNo = document.getElementById('bInvoiceNo').value.trim();
+
+      if (isNaN(amount) || amount <= 0) return alert('请输入有效报销金额');
+
+      bills.unshift({ date, amount, merchant, category, invoiceNo });
+      saveBills();
+      renderBills();
+
+      document.getElementById('bAmount').value = '';
+      document.getElementById('bMerchant').value = '';
+      document.getElementById('bInvoiceNo').value = '';
+      showToast('✅ 已记入报销清单！');
+    }
+
+    function deleteBill(idx) {
+      bills.splice(idx, 1);
+      saveBills();
+      renderBills();
+    }
+
+    function clearAllBills() {
+      if (!bills.length) return;
+      if (!confirm('确认清空当前的报销清单？')) return;
+      bills = [];
+      saveBills();
+      renderBills();
+    }
+
+    function exportBillsCsv() {
+      if (!bills.length) return showToast('当前没有票据可导出');
+      const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const rows = [['消费日期', '费用类别', '商户/项目', '金额(元)', '发票号/订单号']];
+      for (const b of bills) {
+        rows.push([b.date, b.category, b.merchant, Number(b.amount).toFixed(2), b.invoiceNo || '']);
+      }
+      const total = bills.reduce((s, b) => s + (Number(b.amount) || 0), 0);
+      rows.push(['总计', '', '', total.toFixed(2), `共 ${bills.length} 笔`]);
+
+      const csv = '\uFEFF' + rows.map(r => r.map(cell).join(',')).join('\r\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `报销清单导出-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      showToast('已导出报销 Excel/CSV（WPS双击打开无乱码）');
+    }
+
+    document.getElementById('bDate').value = new Date().toISOString().slice(0, 10);
+    loadBills();
+    renderBills();
+  </script>
+</body>
+</html>
