@@ -75,7 +75,7 @@
     <div class="header">
       <div>
         <h1>🧾 拍小票报销台</h1>
-        <div style="font-size:11px;color:var(--muted);margin-top:2px;">Gemini OCR 自动提取 · 本地记账不上传</div>
+        <div style="font-size:11px;color:var(--muted);margin-top:2px;">Gemini OCR 自动提取（含车票区间/铺位）</div>
       </div>
       <a class="btn btn-ghost btn-sm" href="/my">← 回桌面</a>
     </div>
@@ -96,10 +96,10 @@
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
         <b>📷 拍照自动录入</b>
-        <span style="font-size:11px;color:var(--muted);">支持打车票/高铁票/餐饮/发票</span>
+        <span style="font-size:11px;color:var(--muted);">支持车票/机票/小票/发票</span>
       </div>
       <label class="btn" style="width:100%;margin:0;cursor:pointer;" id="scanBtn">
-        📷 拍照 / 选择发票小票图片识别
+        📷 拍照 / 选择票据图片识别
         <input type="file" accept="image/*" hidden onchange="scanBillImage(this)" />
       </label>
 
@@ -110,7 +110,7 @@
           <div><label>金额（元）</label><input type="number" step="0.01" id="bAmount" placeholder="0.00" /></div>
         </div>
         <div class="grid-2">
-          <div><label>商户 / 开票项目</label><input id="bMerchant" placeholder="如：滴滴打车、工作餐" /></div>
+          <div><label>商户 / 交通工具</label><input id="bMerchant" placeholder="如：中国铁路、滴滴出行" /></div>
           <div>
             <label>费用分类</label>
             <select id="bCategory">
@@ -122,7 +122,10 @@
             </select>
           </div>
         </div>
-        <div><label>发票号 / 订单号（选填）</label><input id="bInvoiceNo" placeholder="选填，方便对账" /></div>
+        <div class="grid-2">
+          <div><label>行程 / 席别（如：兰州-上海-上铺）</label><input id="bRoute" placeholder="车票专属区间或铺位" /></div>
+          <div><label>发票号 / 订单号 / 车次</label><input id="bInvoiceNo" placeholder="选填，方便对账" /></div>
+        </div>
         <button class="btn btn-ghost" style="width:100%;margin-top:10px;" onclick="saveSingleBill()">＋ 添加到报销列表</button>
       </div>
     </div>
@@ -149,7 +152,8 @@
     function showToast(msg) {
       const el = document.getElementById('toast');
       el.textContent = msg; el.style.display = 'block';
-      clearTimeout(el._t); el._t = setTimeout(() => { el.style.display = 'none'; }, 2400);
+      clearTimeout(el._t);
+      el._t = setTimeout(() => { el.style.display = 'none'; }, 2400);
     }
 
     function loadBills() {
@@ -180,7 +184,7 @@
               ${esc(b.merchant)} <span class="tag">${esc(b.category)}</span>
             </div>
             <div style="font-size:11.5px;color:var(--muted);margin-top:2px;">
-              ${esc(b.date)}${b.invoiceNo ? ` · 发票号: ${esc(b.invoiceNo)}` : ''}
+              ${esc(b.date)}${b.route ? ` · <b style="color:var(--accent);">${esc(b.route)}</b>` : ''}${b.invoiceNo ? ` · 单号: ${esc(b.invoiceNo)}` : ''}
             </div>
           </div>
           <div class="row">
@@ -214,7 +218,7 @@
 
     async function scanBillImage(input) {
       if (!input.files?.[0]) return;
-      showToast('📷 Gemini 正在识别发票关键信息...');
+      showToast('📷 Gemini 正在识别票据与行程区间...');
       try {
         const image = await compressImage(input.files[0], 900);
         const res = await fetch('/api/bill/ocr', {
@@ -229,9 +233,10 @@
         document.getElementById('bAmount').value = inv.amount || '';
         document.getElementById('bMerchant').value = inv.merchant || '';
         document.getElementById('bCategory').value = inv.category || '其它';
+        document.getElementById('bRoute').value = inv.route || '';
         document.getElementById('bInvoiceNo').value = inv.invoiceNo || '';
 
-        showToast(`✨ 识别成功：¥${inv.amount}（${inv.merchant}），核对后点添加`);
+        showToast(`✨ 识别成功：¥${inv.amount}（${inv.merchant} ${inv.route ? '· ' + inv.route : ''}）`);
       } catch (err) {
         alert(err.message);
       } finally {
@@ -244,13 +249,11 @@
       const amount = parseFloat(document.getElementById('bAmount').value);
       const merchant = document.getElementById('bMerchant').value.trim() || '零星消费';
       const category = document.getElementById('bCategory').value;
+      const route = document.getElementById('bRoute').value.trim();
       const invoiceNo = document.getElementById('bInvoiceNo').value.trim();
 
       if (isNaN(amount) || amount <= 0) return alert('请输入有效报销金额');
 
-      // 🛑 智能财务查重逻辑：
-      // 1. 如果填了发票号/订单号：只要历史清单里有相同的发票号，直接拦截（绝不允许重复报销同一张票）！
-      // 2. 如果没填发票号：才去比对 “同一天 + 同一家商户 + 金额一模一样” 防止双击手滑。
       const cleanInv = invoiceNo.toLowerCase();
       let isDuplicate = false;
       let dupReason = '';
@@ -263,22 +266,23 @@
         }
         if (!cleanInv && b.date === date && b.merchant === merchant && Math.abs(Number(b.amount) - amount) < 0.005) {
           isDuplicate = true;
-          dupReason = `检测到同一天在「${merchant}」有金额同为 ¥${amount.toFixed(2)} 的未填发票号记录，疑似重复。`;
+          dupReason = `检测到同一天在「${merchant}」有金额同为 ¥${amount.toFixed(2)} 的记录，疑似重复。`;
           break;
         }
       }
 
       if (isDuplicate) {
-        alert(`⚠️ 无法添加：${dupReason}\n（如果确实是同店同金额的两笔独立消费，请尝试在发票号或商户名称后加个区分备注）`);
+        alert(`⚠️ 无法添加：${dupReason}\n（如果确实是同店同金额的两笔独立消费，请在发票号或行程中加个区分备注）`);
         return;
       }
 
-      bills.unshift({ date, amount, merchant, category, invoiceNo });
+      bills.unshift({ date, amount, merchant, category, route, invoiceNo });
       saveBills();
       renderBills();
 
       document.getElementById('bAmount').value = '';
       document.getElementById('bMerchant').value = '';
+      document.getElementById('bRoute').value = '';
       document.getElementById('bInvoiceNo').value = '';
       showToast('✅ 已记入报销清单！');
     }
@@ -300,12 +304,12 @@
     function exportBillsCsv() {
       if (!bills.length) return showToast('当前没有票据可导出');
       const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-      const rows = [['消费日期', '费用类别', '商户/项目', '金额(元)', '发票号/订单号']];
+      const rows = [['消费日期', '费用类别', '商户/交通工具', '行程区间/席别', '金额(元)', '发票号/订单号']];
       for (const b of bills) {
-        rows.push([b.date, b.category, b.merchant, Number(b.amount).toFixed(2), b.invoiceNo || '']);
+        rows.push([b.date, b.category, b.merchant, b.route || '', Number(b.amount).toFixed(2), b.invoiceNo || '']);
       }
       const total = bills.reduce((s, b) => s + (Number(b.amount) || 0), 0);
-      rows.push(['总计', '', '', total.toFixed(2), `共 ${bills.length} 笔`]);
+      rows.push(['总计', '', '', '', total.toFixed(2), `共 ${bills.length} 笔`]);
 
       const csv = '\uFEFF' + rows.map(r => r.map(cell).join(',')).join('\r\n');
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -315,63 +319,7 @@
       a.download = `报销清单导出-${new Date().toISOString().slice(0, 10)}.csv`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 2000);
-      showToast('已导出报销 Excel/CSV（WPS双击打开无乱码）');
-    }
-
-    document.getElementById('bDate').value = new Date().toISOString().slice(0, 10);
-    loadBills();
-    renderBills();
-  </script>
-</body>
-</html>
-      const category = document.getElementById('bCategory').value;
-      const invoiceNo = document.getElementById('bInvoiceNo').value.trim();
-
-      if (isNaN(amount) || amount <= 0) return alert('请输入有效报销金额');
-
-      bills.unshift({ date, amount, merchant, category, invoiceNo });
-      saveBills();
-      renderBills();
-
-      document.getElementById('bAmount').value = '';
-      document.getElementById('bMerchant').value = '';
-      document.getElementById('bInvoiceNo').value = '';
-      showToast('✅ 已记入报销清单！');
-    }
-
-    function deleteBill(idx) {
-      bills.splice(idx, 1);
-      saveBills();
-      renderBills();
-    }
-
-    function clearAllBills() {
-      if (!bills.length) return;
-      if (!confirm('确认清空当前的报销清单？')) return;
-      bills = [];
-      saveBills();
-      renderBills();
-    }
-
-    function exportBillsCsv() {
-      if (!bills.length) return showToast('当前没有票据可导出');
-      const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-      const rows = [['消费日期', '费用类别', '商户/项目', '金额(元)', '发票号/订单号']];
-      for (const b of bills) {
-        rows.push([b.date, b.category, b.merchant, Number(b.amount).toFixed(2), b.invoiceNo || '']);
-      }
-      const total = bills.reduce((s, b) => s + (Number(b.amount) || 0), 0);
-      rows.push(['总计', '', '', total.toFixed(2), `共 ${bills.length} 笔`]);
-
-      const csv = '\uFEFF' + rows.map(r => r.map(cell).join(',')).join('\r\n');
-      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `报销清单导出-${new Date().toISOString().slice(0, 10)}.csv`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 2000);
-      showToast('已导出报销 Excel/CSV（WPS双击打开无乱码）');
+      showToast('已导出报销 Excel/CSV（带行程列，WPS双击无乱码）');
     }
 
     document.getElementById('bDate').value = new Date().toISOString().slice(0, 10);
