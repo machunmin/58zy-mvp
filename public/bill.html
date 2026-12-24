@@ -248,6 +248,87 @@
 
       if (isNaN(amount) || amount <= 0) return alert('请输入有效报销金额');
 
+      // 🛑 智能财务查重逻辑：
+      // 1. 如果填了发票号/订单号：只要历史清单里有相同的发票号，直接拦截（绝不允许重复报销同一张票）！
+      // 2. 如果没填发票号：才去比对 “同一天 + 同一家商户 + 金额一模一样” 防止双击手滑。
+      const cleanInv = invoiceNo.toLowerCase();
+      let isDuplicate = false;
+      let dupReason = '';
+
+      for (const b of bills) {
+        if (cleanInv && (b.invoiceNo || '').trim().toLowerCase() === cleanInv) {
+          isDuplicate = true;
+          dupReason = `系统已存在相同发票号/订单号「${invoiceNo}」的票据！`;
+          break;
+        }
+        if (!cleanInv && b.date === date && b.merchant === merchant && Math.abs(Number(b.amount) - amount) < 0.005) {
+          isDuplicate = true;
+          dupReason = `检测到同一天在「${merchant}」有金额同为 ¥${amount.toFixed(2)} 的未填发票号记录，疑似重复。`;
+          break;
+        }
+      }
+
+      if (isDuplicate) {
+        alert(`⚠️ 无法添加：${dupReason}\n（如果确实是同店同金额的两笔独立消费，请尝试在发票号或商户名称后加个区分备注）`);
+        return;
+      }
+
+      bills.unshift({ date, amount, merchant, category, invoiceNo });
+      saveBills();
+      renderBills();
+
+      document.getElementById('bAmount').value = '';
+      document.getElementById('bMerchant').value = '';
+      document.getElementById('bInvoiceNo').value = '';
+      showToast('✅ 已记入报销清单！');
+    }
+
+    function deleteBill(idx) {
+      bills.splice(idx, 1);
+      saveBills();
+      renderBills();
+    }
+
+    function clearAllBills() {
+      if (!bills.length) return;
+      if (!confirm('确认清空当前的报销清单？')) return;
+      bills = [];
+      saveBills();
+      renderBills();
+    }
+
+    function exportBillsCsv() {
+      if (!bills.length) return showToast('当前没有票据可导出');
+      const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const rows = [['消费日期', '费用类别', '商户/项目', '金额(元)', '发票号/订单号']];
+      for (const b of bills) {
+        rows.push([b.date, b.category, b.merchant, Number(b.amount).toFixed(2), b.invoiceNo || '']);
+      }
+      const total = bills.reduce((s, b) => s + (Number(b.amount) || 0), 0);
+      rows.push(['总计', '', '', total.toFixed(2), `共 ${bills.length} 笔`]);
+
+      const csv = '\uFEFF' + rows.map(r => r.map(cell).join(',')).join('\r\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `报销清单导出-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      showToast('已导出报销 Excel/CSV（WPS双击打开无乱码）');
+    }
+
+    document.getElementById('bDate').value = new Date().toISOString().slice(0, 10);
+    loadBills();
+    renderBills();
+  </script>
+</body>
+</html>
+      const category = document.getElementById('bCategory').value;
+      const invoiceNo = document.getElementById('bInvoiceNo').value.trim();
+
+      if (isNaN(amount) || amount <= 0) return alert('请输入有效报销金额');
+
       bills.unshift({ date, amount, merchant, category, invoiceNo });
       saveBills();
       renderBills();
