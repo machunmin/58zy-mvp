@@ -768,17 +768,27 @@ export interface InvoiceOcrResult {
   invoiceNo: string;
 }
 
+export interface InvoiceOcrResult {
+  date: string;
+  merchant: string;
+  category: string;
+  amount: number;
+  invoiceNo: string;
+  route: string; // 新增：如 "兰州-上海-上铺" 或 "北京-西安"
+}
+
 export async function parseInvoiceGeneral(
   env: AiEnv,
   imageDataUrl: string
 ): Promise<InvoiceOcrResult | null> {
-  const prompt = `请识别这张发票、收据、打车票、高铁票或餐饮小票。提取关键报销信息，严格输出 JSON（不要输出多余解释）：
+  const prompt = `请识别这张发票、火车票、高铁票、机票或餐饮小票。提取关键报销信息，严格输出 JSON（不要输出多余解释）：
 {
-  "date": "开票/消费日期如 2026-12-23，没看清填当天",
-  "merchant": "开票方或商户名称（不超过16字）",
-  "category": "费用类别（从：餐饮客饭, 交通差旅, 办公劳保, 住宿酒店, 其它 中选）",
+  "date": "消费或乘车日期如 2026-12-23，没看清填当天",
+  "merchant": "开票方或交通工具如 滴滴出行、中国铁路、南方航空（不超过16字）",
+  "category": "费用类别（从：交通差旅, 餐饮客饭, 办公劳保, 住宿酒店, 其它 中选）",
   "amount": 数字金额（元，浮点数）,
-  "invoiceNo": "发票号码或订单号，没有留空"
+  "invoiceNo": "发票号码、车次或订单号，没有留空",
+  "route": "如果是车票/机票/打车，请提取行程区间及席别/铺位，如“兰州-上海-上铺”、“北京南-上海虹桥-二等座”或“市内打车行程”，如果不是交通票则留空"
 }`;
 
   const raw = await callGemini(env.GEMINI_API_KEY, prompt, imageDataUrl, 9000);
@@ -792,5 +802,6 @@ export async function parseInvoiceGeneral(
     category: String(parsed.category || "其它").slice(0, 10),
     amount: Math.round(Number(parsed.amount) * 100) / 100,
     invoiceNo: String(parsed.invoiceNo || "").slice(0, 30),
+    route: String(parsed.route || "").slice(0, 30),
   };
 }
